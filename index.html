@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SUBRO</title>
-<meta name="description" content="SUBRO: 업비트 공개 시세로 보는 관심종목, 실시간 코인 차트와 보조지표">
+<meta name="description" content="SUBRO: 업비트 원화·바이낸스 USDT 선물 관심종목, 실시간 코인 차트와 보조지표">
 <meta name="theme-color" content="#101318">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
@@ -86,13 +86,17 @@
     앱 설치
   </button>
 </nav>
-<p class="src">시세 출처: 업비트 공개 API · 투자 판단의 근거로 쓰지 마세요</p>
+<p class="src">시세 출처: 업비트·바이낸스 공개 API · 투자 판단의 근거로 쓰지 마세요</p>
 
 <dialog id="dlg" class="dlg" aria-label="종목 검색">
   <form method="dialog" class="dlghead">
     <input id="q" type="search" placeholder="코인 이름이나 심볼 검색" autocomplete="off">
     <button class="close" aria-label="닫기">닫기</button>
   </form>
+  <div id="exTabs" class="extabs" role="group" aria-label="거래소">
+    <button data-ex="upbit" aria-pressed="true">업비트 원화</button>
+    <button data-ex="binance" aria-pressed="false">바이낸스 USDT 선물</button>
+  </div>
   <p class="hint">별을 누르면 관심종목에 추가·삭제돼요. 이름을 누르면 차트가 열려요.</p>
   <ul id="list" class="list"></ul>
 </dialog>

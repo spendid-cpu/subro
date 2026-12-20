@@ -112,6 +112,13 @@ button{font:inherit;color:inherit;cursor:pointer}
 .dlghead{display:flex;gap:8px;padding:12px 12px 6px}
 .dlghead input{flex:1;font-size:16px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 .close{background:none;border:0;color:var(--mut);padding:0 8px}
+.extabs{display:flex;gap:6px;padding:4px 12px 8px}
+.extabs button{flex:1;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 6px;min-height:40px;color:var(--mut);font-size:14px}
+.extabs button[aria-pressed=true]{border-color:var(--acc);color:var(--acc);font-weight:700}
+.note{padding:16px;color:var(--mut)}
+.q{font-weight:400;font-size:13px}
+.exb{display:inline-block;vertical-align:2px;margin-left:6px;font-size:10px;font-weight:700;padding:1px 5px;border-radius:4px}
+.exb.bn{background:rgba(240,185,11,.16);color:#f0b90b}
 .hint{margin:0;padding:0 16px 8px;color:var(--mut);font-size:12px;border-bottom:1px solid var(--line)}
 .list{list-style:none;margin:0;padding:0;overflow-y:auto;flex:1}
 .list li{display:flex;align-items:center;border-bottom:1px solid var(--line)}

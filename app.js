@@ -1,19 +1,24 @@
-// SUBRO: 업비트 공개 시세 API(REST + WebSocket)로 그리는 관심종목과 실시간 캔들 차트
+// SUBRO: 관심종목과 실시간 캔들 차트
+// 시세: 업비트 원화 현물(공개 API), 바이낸스 USDT 무기한 선물(공개 API). 둘 다 인증 없이 쓰는 시세 조회만 사용.
 {
-const API = 'https://api.upbit.com/v1';
-const WS_URL = 'wss://api.upbit.com/websocket/v1';
+const UPBIT = 'https://api.upbit.com/v1';
+const UPBIT_WS = 'wss://api.upbit.com/websocket/v1';
+const BINANCE = 'https://fapi.binance.com/fapi/v1';
+const BINANCE_WS = 'wss://fstream.binance.com/stream?streams=';
 const KST = 9 * 3600;
 
+// id는 바이낸스 interval 이름과 같음
 const TF = [
-  { id: '1m',  label: '1분',   path: 'minutes/1',   sec: 60 },
-  { id: '5m',  label: '5분',   path: 'minutes/5',   sec: 300 },
-  { id: '15m', label: '15분',  path: 'minutes/15',  sec: 900 },
-  { id: '1h',  label: '1시간', path: 'minutes/60',  sec: 3600 },
-  { id: '4h',  label: '4시간', path: 'minutes/240', sec: 14400 },
-  { id: '1d',  label: '일',    path: 'days',        sec: 86400 },
+  { id: '1m',  label: '1분',   upbit: 'minutes/1',   sec: 60 },
+  { id: '5m',  label: '5분',   upbit: 'minutes/5',   sec: 300 },
+  { id: '15m', label: '15분',  upbit: 'minutes/15',  sec: 900 },
+  { id: '1h',  label: '1시간', upbit: 'minutes/60',  sec: 3600 },
+  { id: '4h',  label: '4시간', upbit: 'minutes/240', sec: 14400 },
+  { id: '1d',  label: '일',    upbit: 'days',        sec: 86400 },
 ];
 const UP = '#f0454f', DOWN = '#3d7fff';
-const DEFAULT_FAVS = ['KRW-BTC', 'KRW-ETH', 'KRW-XRP', 'KRW-SOL', 'KRW-DOGE'];
+const DEFAULT_FAVS = ['KRW-BTC', 'KRW-ETH', 'KRW-XRP', 'BN:BTCUSDT', 'BN:ETHUSDT', 'BN:SOLUSDT'];
+const CODE_RE = /^(KRW-[A-Z0-9]+|BN:[A-Z0-9]+)$/;
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -24,29 +29,99 @@ const store = {
 function loadFavs() {
   try {
     const v = JSON.parse(store.get('favs', 'null'));
-    if (Array.isArray(v)) return v.filter(x => typeof x === 'string' && /^KRW-[A-Z0-9]+$/.test(x));
+    if (Array.isArray(v)) return v.filter(x => typeof x === 'string' && CODE_RE.test(x));
   } catch {}
   return DEFAULT_FAVS.slice();
 }
+async function getJSON(url) {
+  const res = await fetch(url, { headers: { accept: 'application/json' } });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
 
 const state = {
-  market: store.get('market', 'KRW-BTC'),
+  market: CODE_RE.test(store.get('market', '')) ? store.get('market', '') : 'KRW-BTC',
   tf: TF.find(t => t.id === store.get('tf', '15m')) || TF[2],
   favs: loadFavs(),
   editing: false,
-  candles: [],          // 오래된 것 → 최신 순
-  markets: [],          // { code, name, en }
-  tickers: {},          // code → 최신 시세
+  searchEx: 'upbit',
+  candles: [],          // 오래된 것 → 최신 순. time은 차트용(한국 시간으로 민 값)
+  markets: {},          // code → { code, ex, name, en, base, label, quote, prec }
+  tickers: {},          // code → { code, price, change, rate, high, low, turnover }
   loadingOlder: false,
   noMore: false,
   seq: 0,               // 종목·간격을 바꿀 때마다 늘려 늦게 온 응답을 버림
 };
 const saveFavs = () => store.set('favs', JSON.stringify(state.favs));
-const sym = code => code.replace('KRW-', '');
 
 // 차트 시간축: 분·시간 봉은 한국 시간으로 보이도록 9시간 밀어 둠. 일봉은 UTC 0시(=한국 9시) 기준 그대로.
 const shift = () => (state.tf.sec >= 86400 ? 0 : KST);
 const bucket = tsSec => Math.floor((tsSec + shift()) / state.tf.sec) * state.tf.sec;
+
+// ---------- 거래소 어댑터 ----------
+// 캔들은 { t: 실제 UTC 초, open, high, low, close, volume }, 시세는 state.tickers와 같은 모양으로 돌려줌
+const exOf = code => (code.startsWith('BN:') ? 'binance' : 'upbit');
+const EX = {
+  upbit: {
+    label: '업비트 원화',
+    async markets() {
+      const all = await getJSON(`${UPBIT}/market/all?isDetails=false`);
+      return all.filter(m => m.market.startsWith('KRW-')).map(m => {
+        const base = m.market.slice(4);
+        return { code: m.market, ex: 'upbit', name: m.korean_name, en: m.english_name, base, label: base, quote: 'KRW', prec: null };
+      });
+    },
+    async tickers(codes) {
+      const out = [];
+      for (let i = 0; i < codes.length; i += 100) {
+        const ts = await getJSON(`${UPBIT}/ticker?markets=${codes.slice(i, i + 100).map(encodeURIComponent).join(',')}`);
+        ts.forEach(t => out.push(EX.upbit.norm(t)));
+      }
+      return out;
+    },
+    norm: t => ({ code: t.code || t.market, price: t.trade_price, change: t.signed_change_price, rate: t.signed_change_rate, high: t.high_price, low: t.low_price, turnover: t.acc_trade_price_24h }),
+    async candles(code, tf, before) {
+      let url = `${UPBIT}/candles/${tf.upbit}?market=${encodeURIComponent(code)}&count=200`;
+      if (before) url += '&to=' + encodeURIComponent(new Date(before * 1000).toISOString().slice(0, 19) + 'Z');
+      const rows = await getJSON(url);
+      return rows.map(r => ({ t: Date.parse(r.candle_date_time_utc + 'Z') / 1000, open: r.opening_price, high: r.high_price, low: r.low_price, close: r.trade_price, volume: r.candle_acc_trade_volume })).reverse();
+    },
+  },
+  binance: {
+    label: '바이낸스 USDT 선물',
+    async markets() {
+      const info = await getJSON(`${BINANCE}/exchangeInfo`);
+      return info.symbols
+        .filter(s => s.contractType === 'PERPETUAL' && s.quoteAsset === 'USDT' && s.status === 'TRADING')
+        .map(s => {
+          const tick = (s.filters.find(f => f.filterType === 'PRICE_FILTER') || {}).tickSize || '';
+          const frac = tick.includes('.') ? tick.split('.')[1].replace(/0+$/, '') : '';
+          return { code: 'BN:' + s.symbol, ex: 'binance', name: `${s.baseAsset} 무기한`, en: s.symbol, base: s.baseAsset, label: s.symbol + '.P', quote: 'USDT', prec: tick ? frac.length : null };
+        });
+    },
+    async tickers(codes) {
+      const syms = codes.map(c => c.slice(3));
+      // 몇 개뿐이면 하나씩, 많으면 전체를 한 번에
+      const rows = syms.length <= 6
+        ? await Promise.all(syms.map(s => getJSON(`${BINANCE}/ticker/24hr?symbol=${encodeURIComponent(s)}`)))
+        : (await getJSON(`${BINANCE}/ticker/24hr`)).filter(t => syms.includes(t.symbol));
+      return rows.map(t => ({ code: 'BN:' + t.symbol, price: +t.lastPrice, change: +t.priceChange, rate: +t.priceChangePercent / 100, high: +t.highPrice, low: +t.lowPrice, turnover: +t.quoteVolume }));
+    },
+    async candles(code, tf, before) {
+      let url = `${BINANCE}/klines?symbol=${encodeURIComponent(code.slice(3))}&interval=${tf.id}&limit=500`;
+      if (before) url += '&endTime=' + (before * 1000 - 1);
+      const rows = await getJSON(url);
+      return rows.map(k => ({ t: k[0] / 1000, open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
+    },
+  },
+};
+
+// ---------- 종목 표시 ----------
+const mk = code => state.markets[code];
+const baseOf = code => mk(code)?.base || (exOf(code) === 'binance' ? code.slice(3).replace(/USDT$/, '') : code.slice(4));
+const labelOf = code => mk(code)?.label || (exOf(code) === 'binance' ? code.slice(3) + '.P' : code.slice(4));
+const quoteOf = code => (exOf(code) === 'binance' ? 'USDT' : 'KRW');
+const nameOf = code => mk(code)?.name || (exOf(code) === 'binance' ? baseOf(code) + ' 무기한' : baseOf(code));
 
 // ---------- 숫자 표시 ----------
 function decimals(p) {
@@ -57,24 +132,35 @@ function decimals(p) {
   if (p >= 0.01) return 4;
   return 6;
 }
+// 바이낸스는 종목의 호가 단위 자릿수, 업비트는 가격대별 자릿수
+const pdec = (code, p) => (mk(code)?.prec ?? decimals(p));
 const fmt = (p, d = decimals(p)) => Number(p).toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmtP = (code, p) => fmt(p, pdec(code, p));
 function fmtKrw(v) {
   if (v >= 1e12) return (v / 1e12).toFixed(2) + '조';
   if (v >= 1e8) return Math.round(v / 1e8).toLocaleString('ko-KR') + '억';
   if (v >= 1e4) return Math.round(v / 1e4).toLocaleString('ko-KR') + '만';
   return Math.round(v).toLocaleString('ko-KR');
 }
+function fmtUsd(v) {
+  if (v >= 1e9) return '$' + (v / 1e9).toFixed(2) + 'B';
+  if (v >= 1e6) return '$' + (v / 1e6).toFixed(1) + 'M';
+  if (v >= 1e3) return '$' + (v / 1e3).toFixed(1) + 'K';
+  return '$' + Math.round(v);
+}
+const fmtTurnover = (code, v) => (quoteOf(code) === 'KRW' ? fmtKrw(v) + '원' : fmtUsd(v));
 const cls = r => (r > 0 ? 'up' : r < 0 ? 'down' : 'flat');
 const pct = r => (r > 0 ? '+' : '') + (r * 100).toFixed(2) + '%';
-const signed = (v, ref) => (v > 0 ? '+' : '') + fmt(v, decimals(ref));
+const signedP = (code, v, ref) => (v > 0 ? '+' : '') + fmt(v, pdec(code, ref));
 
 // 심볼마다 고정된 색의 동그라미 아이콘
 function avatar(code) {
-  const s = sym(code);
+  const s = baseOf(code).replace(/^1000+/, '');
   let h = 0;
   for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360;
   return `<span class="ava" style="background:hsl(${h} 55% 42%)" aria-hidden="true">${esc(s.slice(0, 3))}</span>`;
 }
+const exBadge = code => (exOf(code) === 'binance' ? '<span class="exb bn">선물</span>' : '');
 
 // ---------- 화면 전환 ----------
 function route() {
@@ -83,9 +169,7 @@ function route() {
   $('vWatch').hidden = chart;
   $(chart ? 'tabChart' : 'tabWatch').setAttribute('aria-current', 'page');
   $(chart ? 'tabWatch' : 'tabChart').removeAttribute('aria-current');
-  if (chart) {
-    if (!state.candles.length && !state.loading) loadCandles();
-  }
+  if (chart && !state.candles.length && !state.loading) loadCandles();
 }
 // 최근 90개 봉이 보이게 맞춤(숨겨진 동안엔 크기가 0이라 화면이 보일 때 다시 맞춤)
 function showRecent() {
@@ -101,16 +185,18 @@ window.addEventListener('hashchange', route);
 $('back').addEventListener('click', () => { location.hash = 'watch'; });
 
 // ---------- 관심종목 ----------
-function coinName(code) {
-  const m = state.markets.find(x => x.code === code);
-  return m ? m.name : sym(code);
-}
-
 function priceCell(code) {
   const t = state.tickers[code];
   if (!t) return '<div class="px"><b>-</b><small class="flat">&nbsp;</small></div>';
-  const c = cls(t.signed_change_rate);
-  return `<div class="px"><b class="${c}">${fmt(t.trade_price)}</b><small class="${c}"><span>${signed(t.signed_change_price, t.trade_price)}</span><span>${pct(t.signed_change_rate)}</span></small></div>`;
+  const c = cls(t.rate);
+  return `<div class="px"><b class="${c}">${fmtP(code, t.price)}</b><small class="${c}"><span>${signedP(code, t.change, t.price)}</span><span>${pct(t.rate)}</span></small></div>`;
+}
+function nameCell(code) {
+  const main = exOf(code) === 'binance'
+    ? esc(labelOf(code))
+    : `${esc(labelOf(code))}<span class="flat q"> /KRW</span>`;
+  const sub = exOf(code) === 'binance' ? `${esc(nameOf(code))} · 바이낸스` : esc(nameOf(code));
+  return `<span class="nm"><b>${main}${exBadge(code)}</b><small>${sub}</small></span>`;
 }
 
 function renderWatch() {
@@ -123,13 +209,13 @@ function renderWatch() {
       ? `<div class="ctl">
            <button data-act="up" data-code="${esc(code)}" aria-label="위로" ${i === 0 ? 'disabled' : ''}>▲</button>
            <button data-act="down" data-code="${esc(code)}" aria-label="아래로" ${i === n - 1 ? 'disabled' : ''}>▼</button>
-           <button data-act="del" data-code="${esc(code)}" class="del" aria-label="${esc(coinName(code))} 삭제">✕</button>
+           <button data-act="del" data-code="${esc(code)}" class="del" aria-label="${esc(labelOf(code))} 삭제">✕</button>
          </div>`
       : '';
     return `<li data-code="${esc(code)}">
       <button class="row" data-act="open" data-code="${esc(code)}">
         ${avatar(code)}
-        <span class="nm"><b>${esc(sym(code))}<span class="flat" style="font-weight:400;font-size:13px"> /KRW</span></b><small>${esc(coinName(code))}</small></span>
+        ${nameCell(code)}
         ${state.editing ? '' : priceCell(code)}
       </button>${right}
     </li>`;
@@ -144,9 +230,9 @@ function updateRow(code, prev) {
   if (!old) return;
   old.outerHTML = priceCell(code);
   const t = state.tickers[code];
-  if (prev && prev.trade_price !== t.trade_price) {
+  if (prev && prev.price !== t.price) {
     const b = li.querySelector('.px b');
-    const f = t.trade_price > prev.trade_price ? 'flashup' : 'flashdown';
+    const f = t.price > prev.price ? 'flashup' : 'flashdown';
     b.classList.add(f);
     setTimeout(() => b.classList.remove(f), 400);
   }
@@ -323,7 +409,7 @@ const chart = LC.createChart($('chart'), {
   rightPriceScale: { borderColor: '#252b35', scaleMargins: { top: 0.16, bottom: 0.2 } },
   timeScale: { borderColor: '#252b35', timeVisible: true, secondsVisible: false, rightOffset: 6 },
   crosshair: { mode: LC.CrosshairMode.Normal },
-  localization: { locale: 'ko-KR', priceFormatter: p => fmt(p) },
+  localization: { locale: 'ko-KR', priceFormatter: p => fmtP(state.market, p) },
 });
 const candleS = chart.addSeries(LC.CandlestickSeries, {
   upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
@@ -413,14 +499,14 @@ function updateLast(c) {
   state.lastInd = data;
 }
 function setPriceFormat(p) {
-  const d = decimals(p);
+  const d = pdec(state.market, p);
   candleS.applyOptions({ priceFormat: { type: 'price', precision: d, minMove: 1 / 10 ** d } });
 }
 
 // 위쪽 범례: 커서가 가리키는 봉(없으면 마지막 봉)의 값
 function legend(c = state.candles[state.candles.length - 1]) {
   if (!c) { $('legend').innerHTML = ''; return; }
-  const d = decimals(c.close);
+  const d = pdec(state.market, c.close);
   const i = state.candles.findIndex(x => x.time === c.time);
   const D = state.lastInd || {};
   const v = (id, key) => (D[id] && D[id][key] && D[id][key][i] != null ? D[id][key][i] : null);
@@ -463,21 +549,11 @@ $('indList').addEventListener('change', e => {
   buildIndicators();
 });
 
-// ---------- 데이터 ----------
-async function getJSON(url) {
-  const res = await fetch(url, { headers: { accept: 'application/json' } });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  return res.json();
-}
-const toCandle = r => {
-  const t = Date.parse((state.tf.sec >= 86400 ? r.candle_date_time_utc : r.candle_date_time_kst) + 'Z') / 1000;
-  return { time: t, open: r.opening_price, high: r.high_price, low: r.low_price, close: r.trade_price, volume: r.candle_acc_trade_volume };
-};
-async function fetchCandles(to) {
-  let url = `${API}/candles/${state.tf.path}?market=${encodeURIComponent(state.market)}&count=200`;
-  if (to) url += '&to=' + encodeURIComponent(to);
-  const rows = await getJSON(url);
-  return rows.map(toCandle).reverse();
+// ---------- 캔들 ----------
+const toChart = c => ({ time: c.t + shift(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume });
+async function fetchCandles(before) {
+  const rows = await EX[exOf(state.market)].candles(state.market, state.tf, before);
+  return rows.map(toChart);
 }
 async function loadCandles() {
   const my = ++state.seq;
@@ -505,8 +581,7 @@ async function loadOlder() {
   const my = state.seq;
   try {
     const first = state.candles[0];
-    const toUtc = new Date((first.time - shift()) * 1000).toISOString().slice(0, 19) + 'Z';
-    const older = (await fetchCandles(toUtc)).filter(c => c.time < first.time);
+    const older = (await fetchCandles(first.time - shift())).filter(c => c.time < first.time);
     if (my !== state.seq) return;
     if (!older.length) { state.noMore = true; return; }
     const range = chart.timeScale().getVisibleLogicalRange();
@@ -517,32 +592,8 @@ async function loadOlder() {
   finally { state.loadingOlder = false; }
 }
 
-function applyTicker(t) {
-  const code = t.code || t.market;
-  const prev = state.tickers[code];
-  state.tickers[code] = t;
-  updateRow(code, prev);
-  if (code !== state.market) return;
-  const p = t.trade_price;
-  $('price').textContent = fmt(p);
-  $('price').className = 'price ' + cls(t.signed_change_rate);
-  const chg = $('chg');
-  chg.textContent = `${pct(t.signed_change_rate)}  ${signed(t.signed_change_price, p)}`;
-  chg.className = 'chg ' + cls(t.signed_change_rate);
-  $('hi').textContent = fmt(t.high_price);
-  $('lo').textContent = fmt(t.low_price);
-  $('vol').textContent = fmtKrw(t.acc_trade_price_24h) + '원';
-}
-async function loadTickers(codes) {
-  codes = [...new Set(codes)];
-  if (!codes.length) return;
-  try {
-    const ts = await getJSON(`${API}/ticker?markets=${codes.map(encodeURIComponent).join(',')}`);
-    ts.forEach(applyTicker);
-  } catch {}
-}
-
-function onTrade(m) {
+// 업비트: 체결 하나하나로 마지막 봉을 갱신
+function onUpbitTrade(m) {
   if (m.code !== state.market || !state.candles.length) return;
   const t = bucket(Math.floor(m.trade_timestamp / 1000));
   const last = state.candles[state.candles.length - 1];
@@ -562,53 +613,132 @@ function onTrade(m) {
   updateLast(c);
   legend();
 }
+// 바이낸스: 거래소가 계산해 보내는 진행 중인 봉을 그대로 반영
+function onBinanceKline(s, k) {
+  if ('BN:' + s !== state.market || k.i !== state.tf.id || !state.candles.length) return;
+  const c = { time: k.t / 1000 + shift(), open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v };
+  const last = state.candles[state.candles.length - 1];
+  if (c.time < last.time) return;
+  if (c.time === last.time) state.candles[state.candles.length - 1] = c;
+  else state.candles.push(c);
+  updateLast(c);
+  legend();
+}
+
+// ---------- 시세 ----------
+function applyTicker(t) {
+  const code = t.code;
+  const prev = state.tickers[code];
+  state.tickers[code] = t;
+  updateRow(code, prev);
+  if (code !== state.market) return;
+  $('price').textContent = fmtP(code, t.price);
+  $('price').className = 'price ' + cls(t.rate);
+  const chg = $('chg');
+  chg.textContent = `${pct(t.rate)}  ${signedP(code, t.change, t.price)}`;
+  chg.className = 'chg ' + cls(t.rate);
+  $('hi').textContent = fmtP(code, t.high);
+  $('lo').textContent = fmtP(code, t.low);
+  $('vol').textContent = fmtTurnover(code, t.turnover);
+}
+async function loadTickers(codes) {
+  codes = [...new Set(codes)];
+  await Promise.all(['upbit', 'binance'].map(async ex => {
+    const mine = codes.filter(c => exOf(c) === ex);
+    if (!mine.length) return;
+    try { (await EX[ex].tickers(mine)).forEach(applyTicker); } catch {}
+  }));
+}
 
 // ---------- 실시간(WebSocket) ----------
-// 관심종목 전체 + 지금 보는 종목의 시세, 지금 보는 종목의 체결을 받음
-let ws = null, wsTimer = null, wsTries = 0, subTimer = null;
-function connect() {
-  clearTimeout(wsTimer);
-  if (ws) { ws.onclose = null; ws.close(); }
-  setLive(false, '연결 중');
-  try { ws = new WebSocket(WS_URL); } catch { return retry(); }
-  ws.binaryType = 'blob';
-  ws.onopen = () => {
-    wsTries = 0;
-    ws.send(JSON.stringify([
+// 거래소마다 소켓 하나: 관심종목 전체와 지금 보는 종목의 시세, 지금 보는 종목의 체결(업비트) 또는 봉(바이낸스)
+const watched = ex => [...new Set([...state.favs, state.market])].filter(c => exOf(c) === ex);
+const sockets = {
+  upbit: {
+    url: () => (watched('upbit').length ? UPBIT_WS : null),
+    hello: ws => ws.send(JSON.stringify([
       { ticket: 'subro-' + Math.random().toString(36).slice(2) },
-      { type: 'ticker', codes: [...new Set([...state.favs, state.market])] },
-      { type: 'trade', codes: [state.market] },
-    ]));
-    setLive(true, '실시간');
-  };
-  ws.onmessage = async e => {
+      { type: 'ticker', codes: watched('upbit') },
+      ...(exOf(state.market) === 'upbit' ? [{ type: 'trade', codes: [state.market] }] : []),
+    ])),
+    onMsg(m) {
+      if (m.type === 'ticker') applyTicker(EX.upbit.norm(m));
+      else if (m.type === 'trade') onUpbitTrade(m);
+    },
+  },
+  binance: {
+    url() {
+      const syms = watched('binance').map(c => c.slice(3).toLowerCase());
+      if (!syms.length) return null;
+      const streams = syms.map(s => s + '@ticker');
+      if (exOf(state.market) === 'binance') streams.push(state.market.slice(3).toLowerCase() + '@kline_' + state.tf.id);
+      return BINANCE_WS + streams.join('/');
+    },
+    hello: () => {},
+    onMsg(m) {
+      const d = m.data || m;
+      if (d.e === '24hrTicker') applyTicker({ code: 'BN:' + d.s, price: +d.c, change: +d.p, rate: +d.P / 100, high: +d.h, low: +d.l, turnover: +d.q });
+      else if (d.e === 'kline') onBinanceKline(d.s, d.k);
+    },
+  },
+};
+for (const s of Object.values(sockets)) Object.assign(s, { ws: null, timer: null, tries: 0, open: false });
+
+function connectOne(name) {
+  const S = sockets[name];
+  clearTimeout(S.timer);
+  if (S.ws) { S.ws.onclose = null; S.ws.close(); S.ws = null; }
+  S.open = false;
+  const url = S.url();
+  if (!url) { setLive(); return; }
+  try { S.ws = new WebSocket(url); } catch { return retryOne(name); }
+  S.ws.binaryType = 'blob';
+  S.ws.onopen = () => { S.tries = 0; S.open = true; S.hello(S.ws); setLive(); };
+  S.ws.onmessage = async e => {
     let m;
     try { m = JSON.parse(typeof e.data === 'string' ? e.data : await e.data.text()); } catch { return; }
-    if (m.type === 'ticker') applyTicker(m);
-    else if (m.type === 'trade') onTrade(m);
+    S.onMsg(m);
   };
-  ws.onclose = retry;
-  ws.onerror = () => ws && ws.close();
+  S.ws.onclose = () => retryOne(name);
+  S.ws.onerror = () => S.ws && S.ws.close();
+  setLive();
 }
-function retry() {
-  setLive(false, '재연결 중');
-  clearTimeout(wsTimer);
-  wsTimer = setTimeout(connect, Math.min(30000, 1000 * 2 ** wsTries++));
+function retryOne(name) {
+  const S = sockets[name];
+  S.open = false;
+  setLive();
+  clearTimeout(S.timer);
+  S.timer = setTimeout(() => connectOne(name), Math.min(30000, 1000 * 2 ** S.tries++));
+}
+// 구독 내용이 바뀐 소켓만 다시 연결
+const sigOf = name => (sockets[name].url() || '') + '|' + watched(name).join(',') + '|' + (exOf(state.market) === name ? state.market : '');
+function connect(force) {
+  for (const name of Object.keys(sockets)) {
+    const S = sockets[name], sig = sigOf(name);
+    if (!force && S.sig === sig && S.ws && S.ws.readyState <= 1) continue;
+    S.sig = sig;
+    connectOne(name);
+  }
 }
 // 구독 목록이 바뀌면 잠깐 모았다가 다시 연결
+let subTimer = null;
 function resubscribe() {
   clearTimeout(subTimer);
   subTimer = setTimeout(connect, 300);
 }
-function setLive(on, txt) {
-  $('live').textContent = txt;
+function setLive() {
+  const need = Object.values(sockets).filter(s => s.url());
+  const on = need.length > 0 && need.every(s => s.open);
+  $('live').textContent = on ? '실시간' : need.some(s => s.tries > 0) ? '재연결 중' : '연결 중';
   $('live').classList.toggle('on', on);
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && (!ws || ws.readyState > 1)) {
+  if (document.visibilityState !== 'visible') return;
+  const dead = Object.values(sockets).some(s => s.url() && (!s.ws || s.ws.readyState > 1));
+  if (dead) {
     loadTickers([...state.favs, state.market]);
     if (location.hash === '#chart') loadCandles();
-    connect();
+    connect(true);
   }
 });
 
@@ -617,13 +747,14 @@ function showMsg(text, withRetry) {
   const box = $('msg');
   box.hidden = false;
   box.innerHTML = `<p>${esc(text)}</p>` + (withRetry ? '<button id="retry">다시 시도</button>' : '');
-  if (withRetry) $('retry').onclick = () => { loadCandles(); loadTickers([state.market]); connect(); };
+  if (withRetry) $('retry').onclick = () => { loadCandles(); loadTickers([state.market]); connect(true); };
 }
 const hideMsg = () => { $('msg').hidden = true; };
 
 function renderHeader() {
-  $('name').textContent = coinName(state.market);
-  $('code').textContent = sym(state.market) + '/KRW';
+  const code = state.market;
+  $('name').textContent = exOf(code) === 'binance' ? labelOf(code) : nameOf(code);
+  $('code').textContent = exOf(code) === 'binance' ? '바이낸스 USDT 무기한 선물' : labelOf(code) + '/KRW · 업비트';
   renderStar();
 }
 function renderTF() {
@@ -636,6 +767,7 @@ $('tf').addEventListener('click', e => {
   store.set('tf', state.tf.id);
   renderTF();
   loadCandles();
+  if (exOf(state.market) === 'binance') resubscribe(); // 봉 간격별 스트림을 다시 구독
 });
 
 function select(code) {
@@ -652,53 +784,77 @@ function select(code) {
   resubscribe();
 }
 
-// ---------- 종목 검색 ----------
-async function loadMarkets() {
+// ---------- 종목 목록·검색 ----------
+const marketsLoaded = { upbit: false, binance: false };
+async function loadMarkets(ex) {
+  if (marketsLoaded[ex]) return;
   try {
-    const all = await getJSON(`${API}/market/all?isDetails=false`);
-    state.markets = all.filter(m => m.market.startsWith('KRW-')).map(m => ({ code: m.market, name: m.korean_name, en: m.english_name }));
+    (await EX[ex].markets()).forEach(m => { state.markets[m.code] = m; });
+    marketsLoaded[ex] = true;
     renderHeader();
     renderWatch();
+    if (ex === exOf(state.market) && state.candles.length) setPriceFormat(state.candles[state.candles.length - 1].close);
   } catch {}
 }
-async function loadAllTickers() {
-  if (!state.markets.length) await loadMarkets();
-  if (!state.markets.length) return;
-  await loadTickers(state.markets.map(m => m.code));
-  state.markets.sort((a, b) => (state.tickers[b.code]?.acc_trade_price_24h || 0) - (state.tickers[a.code]?.acc_trade_price_24h || 0));
+const listCache = { upbit: 0, binance: 0 };
+async function loadListTickers(ex) {
+  await loadMarkets(ex);
+  if (Date.now() - listCache[ex] < 15000) return; // 15초 안에는 다시 받지 않음
+  const codes = Object.values(state.markets).filter(m => m.ex === ex).map(m => m.code);
+  if (!codes.length) return;
+  try { (await EX[ex].tickers(codes)).forEach(applyTicker); listCache[ex] = Date.now(); } catch {}
+}
+function renderExTabs() {
+  document.querySelectorAll('#exTabs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ex === state.searchEx)));
 }
 function renderList() {
   const q = $('q').value.trim().toLowerCase();
-  const rows = state.markets.filter(m => !q || m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q) || m.en.toLowerCase().includes(q));
-  $('list').innerHTML = rows.length ? rows.map(m => {
+  const ex = state.searchEx;
+  const rows = Object.values(state.markets)
+    .filter(m => m.ex === ex)
+    .filter(m => !q || m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q) || m.en.toLowerCase().includes(q))
+    .sort((a, b) => (state.tickers[b.code]?.turnover || 0) - (state.tickers[a.code]?.turnover || 0));
+  if (!marketsLoaded[ex]) { $('list').innerHTML = '<li class="note">종목을 불러오는 중…</li>'; return; }
+  $('list').innerHTML = rows.length ? rows.slice(0, 300).map(m => {
     const t = state.tickers[m.code];
     const on = state.favs.includes(m.code);
-    const right = t ? `<span class="${cls(t.signed_change_rate)}" style="text-align:right">${fmt(t.trade_price)}<br><small class="${cls(t.signed_change_rate)}">${pct(t.signed_change_rate)}</small></span>` : '';
+    const right = t ? `<span class="${cls(t.rate)}" style="text-align:right">${fmtP(m.code, t.price)}<br><small class="${cls(t.rate)}">${pct(t.rate)}</small></span>` : '';
+    const left = ex === 'binance'
+      ? `<span>${esc(m.label)}<br><small>${esc(m.name)}</small></span>`
+      : `<span>${esc(m.name)}<br><small>${esc(m.label)}/KRW</small></span>`;
     return `<li>
-      <button class="open" data-code="${esc(m.code)}"><span>${esc(m.name)}<br><small>${esc(sym(m.code))}/KRW</small></span>${right}</button>
-      <button class="star" data-star="${esc(m.code)}" aria-pressed="${on}" aria-label="${esc(m.name)} ${on ? '관심종목에서 빼기' : '관심종목에 추가'}">
+      <button class="open" data-code="${esc(m.code)}">${left}${right}</button>
+      <button class="star" data-star="${esc(m.code)}" aria-pressed="${on}" aria-label="${esc(m.label)} ${on ? '관심종목에서 빼기' : '관심종목에 추가'}">
         <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
       </button>
     </li>`;
-  }).join('') : '<li style="padding:16px;color:var(--mut)">검색 결과가 없어요</li>';
+  }).join('') : '<li class="note">검색 결과가 없어요</li>';
 }
-async function openSearch() {
-  $('q').value = '';
+async function showEx(ex) {
+  state.searchEx = ex;
+  renderExTabs();
   renderList();
-  $('dlg').showModal();
-  await loadAllTickers();
-  if ($('dlg').open) renderList();
+  await loadListTickers(ex);
+  if ($('dlg').open && state.searchEx === ex) renderList();
 }
-$('pick').addEventListener('click', openSearch);
+function openSearch() {
+  $('q').value = '';
+  $('dlg').showModal();
+  showEx(state.searchEx);
+}
+$('pick').addEventListener('click', () => { state.searchEx = exOf(state.market); openSearch(); });
 $('add').addEventListener('click', openSearch);
 $('add2').addEventListener('click', openSearch);
+$('exTabs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-ex]');
+  if (b) showEx(b.dataset.ex);
+});
 $('q').addEventListener('input', renderList);
 $('list').addEventListener('click', e => {
   const s = e.target.closest('button[data-star]');
   if (s) {
     toggleFav(s.dataset.star);
-    const on = state.favs.includes(s.dataset.star);
-    s.setAttribute('aria-pressed', String(on));
+    s.setAttribute('aria-pressed', String(state.favs.includes(s.dataset.star)));
     return;
   }
   const b = e.target.closest('button.open');
@@ -732,7 +888,8 @@ buildIndicators();
 renderHeader();
 renderWatch();
 route();
-loadMarkets();
+// 관심종목에 있는 거래소의 종목 정보(이름, 호가 자릿수)를 먼저 받음
+[...new Set([...state.favs, state.market].map(exOf))].forEach(loadMarkets);
 loadTickers([...state.favs, state.market]);
 connect();
 }
