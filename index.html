@@ -43,6 +43,7 @@
   <ul id="wl" class="wl"></ul>
   <div id="empty" class="empty" hidden>
     <p>'<span id="emptyName"></span>' 폴더가 비어 있어요.</p>
+    <p class="paperonly">차트 아래 <b>롱</b>·<b>숏</b> 버튼으로 가상매매를 시작하면 여기에 모여요.</p>
     <button id="add2" class="solid">종목 추가</button>
   </div>
 </section>
@@ -94,6 +95,11 @@
     <div id="msg" class="msg" hidden></div>
     <div id="toast" class="toast" hidden role="status"></div>
   </main>
+  <div class="pbar" id="paperBar">
+    <button id="pbInfo" class="pbinfo" aria-haspopup="dialog"></button>
+    <button id="pbLong" class="pbl">롱</button>
+    <button id="pbShort" class="pbs">숏</button>
+  </div>
 </section>
 
 <!-- 여러 차트 -->
@@ -180,6 +186,40 @@
       <button id="setClose" class="ghost">닫기</button>
       <button id="proxySave" class="solid">확인 후 저장</button>
     </div>
+  </div>
+</dialog>
+
+<dialog id="paperDlg" class="dlg sheet" aria-labelledby="pfTitle">
+  <div class="sheetbody">
+    <div class="sheethead">
+      <h2 id="pfTitle">가상매매</h2>
+      <button id="pfClose" class="ghost icon" aria-label="닫기">✕</button>
+    </div>
+    <div class="ptabs" role="tablist">
+      <button role="tab" data-ptab="order">주문</button>
+      <button role="tab" data-ptab="acct">내 가상 계좌</button>
+    </div>
+    <div id="pfOrder">
+      <div class="seg2"><button data-pside="1" class="sl">롱</button><button data-pside="-1" class="ss">숏</button></div>
+      <div class="seg2 small"><button data-ptype="market">시장가</button><button data-ptype="limit">지정가</button></div>
+      <label id="pfPriceRow" class="pfrow">지정가<input id="pfPrice" type="number" inputmode="decimal" step="any"></label>
+      <label class="pfrow">증거금 <small>주문 가능 <b id="pfAvail"></b></small>
+        <span class="pin"><input id="pfMargin" type="number" inputmode="decimal" step="any" placeholder="0"><i id="pfUnit">원</i></span>
+      </label>
+      <div class="chips"><button data-ppct="10">10%</button><button data-ppct="25">25%</button><button data-ppct="50">50%</button><button data-ppct="100">최대</button></div>
+      <label class="pfrow">레버리지 <b id="pfLevVal">×1</b><input id="pfLev" type="range" min="1" max="20" step="1" value="1"></label>
+      <div class="pfgrid">
+        <label class="pfrow">손절가<input id="pfSl" type="number" inputmode="decimal" step="any" placeholder="선택"></label>
+        <label class="pfrow">익절가<input id="pfTp" type="number" inputmode="decimal" step="any" placeholder="선택"></label>
+        <div class="chips"><button data-psl="1" data-pfield="pfSl">-1%</button><button data-psl="2" data-pfield="pfSl">-2%</button></div>
+        <div class="chips"><button data-psl="1.5" data-pfield="pfTp">+1.5%</button><button data-psl="3" data-pfield="pfTp">+3%</button></div>
+      </div>
+      <p id="pfEst" class="pfest"></p>
+      <button id="pfSubmit" class="solid psubmit">롱 주문</button>
+      <div id="pfPos"></div>
+      <p class="hint2">가상 잔고로 하는 연습이에요. 실제 주문은 나가지 않아요. 수수료 업비트 0.05% · 바이낸스 0.04%, 청산가는 유지증거금을 빼고 단순 계산해요.</p>
+    </div>
+    <div id="pfAcct" hidden></div>
   </div>
 </dialog>
 

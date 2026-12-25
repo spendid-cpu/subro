@@ -256,3 +256,75 @@ body.on-chart .chartwrap{padding-bottom:env(safe-area-inset-bottom)}
 @media (max-width:400px){:root{--c-ava:34px;--c-spark:48px;--c-px:138px;--c-gap:8px}.ava{width:34px;height:34px;font-size:11.5px}.row{padding:12px 12px}.wlhead{padding-left:12px !important;padding-right:12px !important}}
 @media (max-width:340px){#wl .row{grid-template-columns:var(--c-ava) minmax(0,1fr) var(--c-px)}.wlhead{grid-template-columns:var(--c-ava) minmax(0,1fr) var(--c-px)}.wlhead .c-spark{display:none}}
 .px small.ex{white-space:nowrap;font-size:10.5px;letter-spacing:-.01em}.px small.ex span+span{margin-left:5px}
+
+/* 작도 */
+.drawcv{position:absolute;left:0;top:0;pointer-events:none;z-index:3}
+.drawcv.active{pointer-events:auto;cursor:crosshair;touch-action:none}
+.drawbar{position:absolute;left:8px;bottom:34px;z-index:5;display:flex;flex-direction:column-reverse;gap:6px;align-items:flex-start}
+.drawbar button{display:flex;align-items:center;gap:6px;min-width:40px;min-height:40px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:rgba(22,26,33,.92);color:var(--ink);font-size:12px}
+.drawbar .dtog{padding:0;justify-content:center;width:40px}
+.drawbar .dtog.has{color:var(--acc);border-color:rgba(255,201,60,.5)}
+.drawbar .dtools{display:flex;flex-direction:column;gap:6px}
+.drawbar .dtools[hidden]{display:none}
+.drawbar button.on{border-color:var(--acc);color:var(--acc);background:rgba(255,201,60,.12)}
+.drawbar .ddel{color:#ff8088;border-color:rgba(240,69,79,.5)}
+/* 가상매매 막대 */
+.pbar{display:flex;gap:8px;align-items:center;padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--bg)}
+.pbinfo{flex:1;min-width:0;text-align:left;background:none;border:0;color:var(--ink);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:40px}
+.pbinfo small{color:var(--mut)}
+.pbl,.pbs{flex:none;min-width:72px;min-height:42px;border:0;border-radius:10px;font-weight:800;font-size:15px;color:#fff}
+.pbl{background:var(--up,#f0454f)}.pbs{background:var(--down,#3d7fff)}
+body.on-chart .chartwrap{padding-bottom:0}
+/* 가상매매 창 */
+.dlg.sheet{margin:auto auto 0;width:min(560px,100%);max-height:92vh;border-radius:16px 16px 0 0;padding:0}
+.sheetbody{padding:14px 16px calc(16px + env(safe-area-inset-bottom));overflow-y:auto;max-height:92vh}
+.sheethead{display:flex;align-items:center;justify-content:space-between}
+.sheethead h2{margin:0;font-size:18px}
+.ptabs{display:flex;gap:6px;margin:10px 0 12px}
+.ptabs button{flex:1;min-height:38px;border-radius:8px;border:1px solid var(--line);background:none;color:var(--mut);font-weight:700}
+.ptabs button[aria-selected="true"]{color:var(--ink);border-color:var(--ink)}
+.seg2{display:flex;gap:6px;margin-bottom:8px}
+.seg2 button{flex:1;min-height:42px;border-radius:10px;border:1px solid var(--line);background:none;color:var(--mut);font-weight:800;font-size:15px}
+.seg2.small button{min-height:34px;font-size:13px}
+.seg2 button[aria-pressed="true"]{color:var(--ink);border-color:var(--ink)}
+.seg2 .sl[aria-pressed="true"]{background:#f0454f;border-color:#f0454f;color:#fff}
+.seg2 .ss[aria-pressed="true"]{background:#3d7fff;border-color:#3d7fff;color:#fff}
+.pfrow{display:block;font-size:13px;color:var(--mut);margin:8px 0 4px}
+.pfrow small{float:right}
+.pfrow b{color:var(--ink)}
+.pfrow input[type=number]{display:block;width:100%;margin-top:4px;min-height:42px;border-radius:8px;border:1px solid var(--line);background:#0c0f13;color:var(--ink);padding:0 10px;font-size:16px;box-sizing:border-box}
+.pfrow input[type=range]{display:block;width:100%;margin-top:6px;accent-color:var(--acc)}
+.pin{position:relative;display:block}
+.pin i{position:absolute;right:10px;top:50%;transform:translateY(-30%);font-style:normal;color:var(--mut);font-size:13px}
+.chips{display:flex;gap:6px;margin:4px 0}
+.chips button{flex:1;min-height:32px;border-radius:8px;border:1px solid var(--line);background:none;color:var(--ink);font-size:12px}
+.pfgrid{display:grid;grid-template-columns:1fr 1fr;column-gap:8px}
+.pfest{min-height:16px;font-size:12px;color:var(--mut);margin:8px 0}
+.psubmit{width:100%;min-height:48px;font-size:16px;font-weight:800;border:0;color:#fff !important}
+.psubmit.long{background:#f0454f !important}.psubmit.short{background:#3d7fff !important}
+.ppos{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:14px}
+.pposh{display:flex;justify-content:space-between;font-size:15px}
+.ppos dl{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:4px 10px;font-size:12px;margin:8px 0}
+.ppos dt{color:var(--mut)}.ppos dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.pbtns{display:flex;gap:8px}.pbtns button{flex:1;min-height:40px}
+.pords{list-style:none;padding:0;margin:10px 0 0}
+.pords li{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid var(--line)}
+.pacc{display:flex;align-items:baseline;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.pacc span{flex:1;color:var(--mut);font-size:13px}.pacc b{font-size:16px}
+.pstat{font-size:13px;color:var(--mut)}
+#pfAcct h3{font-size:14px;margin:14px 0 4px}
+.plist{list-style:none;padding:0;margin:0}
+.plist li{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;font-size:13px;padding:7px 0;border-bottom:1px solid var(--line)}
+.plist li button{background:none;border:0;color:var(--ink);text-align:left;padding:0;font-size:13px;font-weight:700}
+.preset{width:100%;margin-top:16px;color:#ff8088}
+.bd.plong{background:rgba(240,69,79,.18);color:#ff8088}
+.bd.pshort{background:rgba(61,127,255,.18);color:#8fb4ff}
+.bd.pord{background:rgba(255,201,60,.15);color:#ffd35c}
+.empty .paperonly{display:none;color:var(--mut);font-size:13px}
+.empty.paper .paperonly{display:block}
+.empty.paper #add2{display:none}
+#wl.paper .swdel{display:none}
+.drawbar{flex-direction:row;align-items:center;bottom:30px;gap:4px}
+.drawbar .dtools{flex-direction:row;gap:4px}
+.drawbar button{min-width:38px;min-height:38px;width:38px;padding:0;justify-content:center}
+.drawbar button span{display:none}

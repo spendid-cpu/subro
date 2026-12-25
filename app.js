@@ -117,7 +117,7 @@ const state = {
   market: CODE_RE.test(store.get('market', '')) ? store.get('market', '') : 'KRW-BTC',
   tf: TF.find(t => t.id === store.get('tf', '15m')) || TF[2],
   folders: loadFolders(),
-  fi: Math.min(MAX_FOLDERS - 1, Math.max(0, +store.get('folder', '0') || 0)),
+  fi: store.get('folder', '0') === '5' ? 5 : Math.min(MAX_FOLDERS - 1, Math.max(0, +store.get('folder', '0') || 0)),
   editing: false,
   searchEx: 'upbit',
   candles: [],          // 오래된 것 → 최신 순. time은 차트용(한국 시간으로 민 값)
@@ -127,7 +127,8 @@ const state = {
   noMore: false,
   seq: 0,               // 종목·간격을 바꿀 때마다 늘려 늦게 온 응답을 버림
 };
-const folder = () => state.folders[state.fi];
+// 5번은 '가상매매' 폴더: 가상 포지션·주문이 있는 종목이 자동으로 모임(직접 편집 안 됨)
+const folder = () => (state.fi === 5 ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
 const favs = () => folder().items;
 const allFavs = () => [...new Set(state.folders.flatMap(f => f.items))];
 const saveFolders = () => store.set('folders', JSON.stringify(state.folders));
@@ -335,7 +336,11 @@ function renderFolders() {
   $('folders').innerHTML = state.folders.map((f, i) => `
     <button role="tab" data-fi="${i}" aria-selected="${i === state.fi}" style="--fc:${FOLDER_COLORS[i]}">
       <span class="flag" aria-hidden="true"></span>${esc(f.name)}<small>${f.items.length}</small>
-    </button>`).join('');
+    </button>`).join('') + `
+    <button role="tab" data-fi="5" aria-selected="${state.fi === 5}" style="--fc:#b388ff" class="ftab-paper">
+      <span class="flag" aria-hidden="true"></span>가상매매<small>${paperCodes().length}</small>
+    </button>`;
+  $('renameF').hidden = state.fi === 5;
   $('renameF').setAttribute('aria-label', `'${folder().name}' 폴더 이름 바꾸기`);
 }
 function selectFolder(i) {
@@ -351,6 +356,7 @@ function selectFolder(i) {
   prefetchFavs();
 }
 async function renameFolder(i = state.fi) {
+  if (i === 5) return;
   const v = await ask({ title: '폴더 이름 바꾸기', input: state.folders[i].name, ok: '저장' });
   if (v == null) return;
   const name = v.trim().slice(0, 12);
@@ -397,13 +403,15 @@ function renderWatch() {
   const list = favs(), n = list.length;
   $('empty').hidden = n > 0;
   $('emptyName').textContent = folder().name;
+  $('empty').classList.toggle('paper', !!folder().paper);
+  $('wl').classList.toggle('paper', !!folder().paper);
   $('edit').textContent = state.editing ? '완료' : '편집';
-  $('edit').hidden = n === 0;
+  $('edit').hidden = n === 0 || !!folder().paper;
   $('wl').classList.toggle('editing', state.editing);
   $('wl').classList.toggle('nospark', !rowOpt('spark'));
   $('wlhead').classList.toggle('nospark', !rowOpt('spark'));
   $('wlhead').classList.toggle('noex', !rowOpt('turnover') && !rowOpt('kimp'));
-  $('gestureTip').hidden = n === 0 || state.editing || store.get('tipSeen', '') === '1';
+  $('gestureTip').hidden = n === 0 || !!folder().paper || state.editing || store.get('tipSeen', '') === '1';
   $('wl').innerHTML = list.map((code, i) => {
     const right = state.editing
       ? `<div class="ctl">
@@ -510,6 +518,7 @@ function closeSwipe() {
 }
 
 function gStart(li, x, y) {
+  if (folder().paper) return; // 가상매매 폴더는 순서 바꾸기·삭제 없음
   if (openLi && openLi !== li) closeSwipe();
   G.li = li; G.mode = 'press'; G.sx = x; G.sy = y; G.suppress = false;
   G.base = li === openLi ? -SWIPE_W : 0;
@@ -1380,6 +1389,7 @@ function applyTicker(t) {
   state.tickers[code] = t;
   updateRow(code, prev);
   mTicker(t);
+  paperTick(code, t.price);
   if (code !== state.market) return;
   $('price').textContent = fmtP(code, t.price);
   $('price').className = 'price ' + cls(t.rate);
@@ -1452,7 +1462,7 @@ async function prefetchTfs(code) {
 
 // ---------- 실시간(WebSocket) ----------
 // 거래소마다 소켓 하나: 지금 폴더의 종목과 보고 있는 종목의 시세, 보고 있는 종목의 체결(업비트) 또는 봉(바이낸스)
-const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : []), ...(ex === 'upbit' && rowOpt('kimp') && favs().some(c => exOf(c) === 'upbit') ? ['KRW-USDT'] : [])])].filter(c => exOf(c) === ex);
+const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : []), ...paperCodes(), ...(ex === 'upbit' && rowOpt('kimp') && favs().some(c => exOf(c) === 'upbit') ? ['KRW-USDT'] : [])])].filter(c => exOf(c) === ex);
 const sockets = {
   upbit: {
     url: () => (watched('upbit').length ? UPBIT_WS : null),
@@ -1664,6 +1674,7 @@ function select(code) {
   renderHeader();
   ['price', 'chg', 'hi', 'lo', 'vol'].forEach(id => { $(id).textContent = '-'; });
   if (state.tickers[code]) applyTicker(state.tickers[code]);
+  drawLoad(); paperLines(); paperBar();
   // 차트 화면이 아직 숨겨져 있으면 route()가 보이는 순간 불러옴
   if (location.hash === '#chart' && !$('vChart').hidden) loadCandles();
   loadTickers([code]);
@@ -1870,6 +1881,9 @@ function sparkCell(code) {
 // 신호 뱃지(봉이 닫힌 것만 봄): My Cloud SR 최근 신호, RSI 과매수·과매도, 거래량 급증
 const sigCache = new Map(); // code → { key, html }
 function badgeHtml(code) {
+  return paperBadge(code) + sigBadge(code);
+}
+function sigBadge(code) {
   if (!rowOpt('badge')) return '';
   const cs = rowCandles(code);
   if (!cs || cs.length < 30) return '';
@@ -2206,6 +2220,547 @@ $('mInd').addEventListener('click', () => { renderIndList(); $('indDlg').showMod
 // 지표를 켜고 끄면 여러 차트에도 반영
 $('indList').addEventListener('change', () => { for (const o of M.charts.values()) { mBuild(o); if (o.cs.length) mDraw(o); } });
 
+// ---------- 작도: 추세선, 수평선, 피보나치 되돌림, 박스 ----------
+// 종목마다 기기에 저장(간격을 바꿔도 같은 시각·가격에 그대로 보임). 점은 {t: 차트 시각, p: 가격}
+var DRAW = { tool: null, pts: [], items: [], sel: -1, code: null, cur: null, downAt: null };
+const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+const FIB_COL = ['#9aa3b2', '#f0454f', '#ff8a3d', '#2ecc71', '#3dd6ff', '#3d7fff', '#9aa3b2'];
+const TOOL_PTS = { trend: 2, hline: 1, fib: 2, box: 2 };
+const TOOL_NAME = { trend: '추세선', hline: '수평선', fib: '피보나치', box: '박스' };
+
+function drawLoad() {
+  DRAW.code = state.market;
+  try { DRAW.items = JSON.parse(store.get('draw:' + state.market, '[]')) || []; } catch { DRAW.items = []; }
+  DRAW.sel = -1; DRAW.pts = []; DRAW.cur = null;
+  drawUi();
+}
+function drawSave() { store.set('draw:' + DRAW.code, JSON.stringify(DRAW.items)); }
+
+const dcv = document.createElement('canvas');
+dcv.className = 'drawcv';
+$('chart').after(dcv);
+const dctx = dcv.getContext('2d');
+
+// 시각 ↔ 화면 x (봉이 없는 미래 시각도 간격만큼 이어서 계산)
+function tToX(t) {
+  const cs = state.candles, n = cs.length, sec = state.tf.sec;
+  if (!n) return null;
+  let li;
+  if (t >= cs[n - 1].time) li = n - 1 + (t - cs[n - 1].time) / sec;
+  else if (t <= cs[0].time) li = (t - cs[0].time) / sec;
+  else {
+    let lo = 0, hi = n - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cs[m].time <= t) lo = m; else hi = m - 1; }
+    li = lo + (t - cs[lo].time) / ((cs[lo + 1].time - cs[lo].time) || sec);
+  }
+  return chart.timeScale().logicalToCoordinate(li);
+}
+function xToT(x) {
+  const cs = state.candles, n = cs.length, sec = state.tf.sec;
+  const li = chart.timeScale().coordinateToLogical(x);
+  if (li == null || !n) return null;
+  if (li >= n - 1) return cs[n - 1].time + (li - (n - 1)) * sec;
+  if (li <= 0) return cs[0].time + li * sec;
+  const i = Math.floor(li);
+  return cs[i].time + (li - i) * (cs[i + 1].time - cs[i].time);
+}
+const pToY = p => candleS.priceToCoordinate(p);
+const yToP = y => candleS.coordinateToPrice(y);
+
+// 봉의 고가·저가·종가 근처(10px)면 거기에 붙임
+function snap(x, y) {
+  const cs = state.candles, li = Math.round(chart.timeScale().coordinateToLogical(x) ?? -1);
+  let t = xToT(x), p = yToP(y);
+  if (li >= 0 && li < cs.length) {
+    const c = cs[li];
+    let best = 10;
+    for (const v of [c.high, c.low, c.close, c.open]) { const d = Math.abs(pToY(v) - y); if (d < best) { best = d; p = v; t = c.time; } }
+  }
+  return { t, p };
+}
+
+function paneBox() {
+  const w = $('chart').clientWidth, h = $('chart').clientHeight;
+  let ph = h;
+  try { ph = chart.panes()[0].getHeight(); } catch {}
+  let aw = 0;
+  try { aw = chart.priceScale('right').width(); } catch {}
+  return { w, h, pw: w - aw, ph };
+}
+function fitCanvas() {
+  const { w, h } = paneBox(), r = devicePixelRatio || 1;
+  if (dcv.width !== Math.round(w * r) || dcv.height !== Math.round(h * r)) {
+    dcv.width = Math.round(w * r); dcv.height = Math.round(h * r);
+    dcv.style.width = w + 'px'; dcv.style.height = h + 'px';
+  }
+  dctx.setTransform(r, 0, 0, r, 0, 0);
+}
+
+function pxOf(pt) { const x = tToX(pt.t), y = pToY(pt.p); return x == null || y == null ? null : { x, y }; }
+function label(text, x, y, color, align = 'left') {
+  dctx.font = '600 11px system-ui, sans-serif';
+  const w = dctx.measureText(text).width + 8;
+  const bx = align === 'right' ? x - w : x;
+  dctx.fillStyle = 'rgba(16,19,24,.85)';
+  dctx.fillRect(bx, y - 8, w, 16);
+  dctx.fillStyle = color;
+  dctx.fillText(text, bx + 4, y + 4);
+}
+function drawItem(it, selected) {
+  const { pw } = paneBox(), [a, b] = it.pts.map(pxOf);
+  if (!a || (TOOL_PTS[it.type] === 2 && !b)) return;
+  dctx.save();
+  dctx.lineWidth = selected ? 2.5 : 1.6;
+  if (it.type === 'trend') {
+    dctx.strokeStyle = '#ffc93c';
+    dctx.beginPath(); dctx.moveTo(a.x, a.y); dctx.lineTo(b.x, b.y); dctx.stroke();
+  } else if (it.type === 'hline') {
+    dctx.strokeStyle = '#3dd6ff'; dctx.setLineDash([6, 4]);
+    dctx.beginPath(); dctx.moveTo(0, a.y); dctx.lineTo(pw, a.y); dctx.stroke();
+    dctx.setLineDash([]);
+    label(fmtP(state.market, it.pts[0].p), pw - 2, a.y, '#3dd6ff', 'right');
+  } else if (it.type === 'fib') {
+    const x1 = Math.min(a.x, b.x), x2 = Math.max(Math.max(a.x, b.x), pw), p0 = it.pts[1].p, p1 = it.pts[0].p;
+    // 0.5~0.618 구간 칠하기
+    const y5 = pToY(p0 + (p1 - p0) * 0.5), y6 = pToY(p0 + (p1 - p0) * 0.618);
+    if (y5 != null && y6 != null) { dctx.fillStyle = 'rgba(61,214,255,.08)'; dctx.fillRect(x1, Math.min(y5, y6), x2 - x1, Math.abs(y6 - y5)); }
+    FIB.forEach((lv, k) => {
+      const p = p0 + (p1 - p0) * lv, y = pToY(p);
+      if (y == null) return;
+      dctx.strokeStyle = FIB_COL[k];
+      dctx.beginPath(); dctx.moveTo(x1, y); dctx.lineTo(x2, y); dctx.stroke();
+      label(`${lv} (${fmtP(state.market, p)})`, x1 + 2, y - 9, FIB_COL[k]);
+    });
+    dctx.setLineDash([3, 3]); dctx.strokeStyle = 'rgba(154,163,178,.6)';
+    dctx.beginPath(); dctx.moveTo(a.x, a.y); dctx.lineTo(b.x, b.y); dctx.stroke();
+  } else if (it.type === 'box') {
+    dctx.fillStyle = 'rgba(255,201,60,.10)'; dctx.strokeStyle = 'rgba(255,201,60,.8)';
+    dctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y); dctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+  }
+  if (selected) {
+    dctx.fillStyle = '#fff';
+    for (const q of [a, b]) if (q) { dctx.beginPath(); dctx.arc(q.x, q.y, 4.5, 0, Math.PI * 2); dctx.fill(); }
+  }
+  dctx.restore();
+}
+function drawRender() {
+  if ($('vChart').hidden) return;
+  fitCanvas();
+  const { w, h, pw, ph } = paneBox();
+  dctx.clearRect(0, 0, w, h);
+  dctx.save();
+  dctx.beginPath(); dctx.rect(0, 0, pw, ph); dctx.clip();
+  DRAW.items.forEach((it, i) => drawItem(it, i === DRAW.sel));
+  if (DRAW.tool && DRAW.pts.length && DRAW.cur) drawItem({ type: DRAW.tool, pts: [DRAW.pts[0], DRAW.cur] }, true);
+  dctx.restore();
+}
+// 차트가 움직이면 다시 그림(가격 축 자동 맞춤엔 이벤트가 없어 화면에 보일 때 매 프레임 확인)
+(function loop() {
+  if (!$('vChart').hidden && (DRAW.items.length || DRAW.tool || dcv.dataset.dirty)) { drawRender(); delete dcv.dataset.dirty; }
+  requestAnimationFrame(loop);
+})();
+
+// ----- 그리기 조작 -----
+function setTool(tool) {
+  DRAW.tool = DRAW.tool === tool ? null : tool;
+  DRAW.pts = []; DRAW.cur = null; DRAW.sel = -1;
+  dcv.classList.toggle('active', !!DRAW.tool);
+  if (DRAW.tool) showToast(TOOL_PTS[DRAW.tool] === 1 ? '가격을 한 번 누르면 수평선이 생겨요' : '시작점과 끝점을 차례로 누르세요(끌어도 돼요)', 2500);
+  drawUi();
+  dcv.dataset.dirty = 1;
+}
+function finish(pt) {
+  const pts = TOOL_PTS[DRAW.tool] === 1 ? [pt] : [DRAW.pts[0], pt];
+  DRAW.items.push({ type: DRAW.tool, pts });
+  drawSave();
+  DRAW.tool = null; DRAW.pts = []; DRAW.cur = null;
+  dcv.classList.remove('active');
+  DRAW.sel = DRAW.items.length - 1;
+  drawUi();
+  dcv.dataset.dirty = 1;
+}
+const localXY = e => { const r = dcv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+dcv.addEventListener('pointerdown', e => {
+  if (!DRAW.tool) return;
+  e.preventDefault();
+  const [x, y] = localXY(e), pt = snap(x, y);
+  if (pt.t == null || pt.p == null) return;
+  if (TOOL_PTS[DRAW.tool] === 1) { finish(pt); return; }
+  if (!DRAW.pts.length) { DRAW.pts = [pt]; DRAW.cur = pt; DRAW.downAt = [x, y]; dcv.setPointerCapture(e.pointerId); }
+  else finish(pt);
+});
+dcv.addEventListener('pointermove', e => {
+  if (!DRAW.tool || !DRAW.pts.length) return;
+  const [x, y] = localXY(e);
+  DRAW.cur = snap(x, y);
+});
+dcv.addEventListener('pointerup', e => {
+  if (!DRAW.tool || DRAW.pts.length !== 1 || !DRAW.downAt) return;
+  const [x, y] = localXY(e);
+  if (Math.hypot(x - DRAW.downAt[0], y - DRAW.downAt[1]) > 14) finish(snap(x, y)); // 끌어서 그린 경우
+  DRAW.downAt = null;
+});
+
+// 그려 둔 것 고르기(누르면 선택 → 지우기 버튼)
+function hitTest(x, y) {
+  const near = (px, py, ax, ay, bx, by) => {
+    const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy, k = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0;
+    return Math.hypot(px - (ax + k * dx), py - (ay + k * dy));
+  };
+  const { pw } = paneBox();
+  for (let i = DRAW.items.length - 1; i >= 0; i--) {
+    const it = DRAW.items[i], [a, b] = it.pts.map(pxOf);
+    if (!a) continue;
+    if (it.type === 'hline' && Math.abs(y - a.y) < 10) return i;
+    if (!b) continue;
+    if (it.type === 'trend' && near(x, y, a.x, a.y, b.x, b.y) < 10) return i;
+    if (it.type === 'box' && x >= Math.min(a.x, b.x) - 6 && x <= Math.max(a.x, b.x) + 6 && y >= Math.min(a.y, b.y) - 6 && y <= Math.max(a.y, b.y) + 6) return i;
+    if (it.type === 'fib' && x >= Math.min(a.x, b.x) - 6 && x <= Math.max(Math.max(a.x, b.x), pw)) {
+      for (const lv of FIB) { const yy = pToY(it.pts[1].p + (it.pts[0].p - it.pts[1].p) * lv); if (yy != null && Math.abs(y - yy) < 8) return i; }
+    }
+  }
+  return -1;
+}
+chart.subscribeClick(p => {
+  if (DRAW.tool || !p || !p.point) return;
+  const i = hitTest(p.point.x, p.point.y);
+  if (i !== DRAW.sel) { DRAW.sel = i; drawUi(); dcv.dataset.dirty = 1; }
+});
+
+// ----- 도구 막대 -----
+const dbar = document.createElement('div');
+dbar.className = 'drawbar';
+dbar.innerHTML = `
+  <button class="dtog" data-d="toggle" aria-expanded="false" aria-label="작도 도구">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+  </button>
+  <div class="dtools" hidden>
+    <button data-d="trend" aria-label="추세선"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M4 19L20 5" stroke="currentColor" stroke-width="2"/><circle cx="4" cy="19" r="2" fill="currentColor"/><circle cx="20" cy="5" r="2" fill="currentColor"/></svg><span>추세선</span></button>
+    <button data-d="hline" aria-label="수평선"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M3 12h18" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg><span>수평선</span></button>
+    <button data-d="fib" aria-label="피보나치 되돌림"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M4 5h16M4 9h16M4 12h16M4 15h16M4 19h16" stroke="currentColor" stroke-width="1.6"/></svg><span>피보</span></button>
+    <button data-d="box" aria-label="박스"><svg width="18" height="18" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>박스</span></button>
+    <button data-d="del" class="ddel" aria-label="고른 작도 지우기" hidden><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>지우기</span></button>
+    <button data-d="clear" aria-label="이 종목 작도 모두 지우기"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2"/></svg><span>모두</span></button>
+  </div>`;
+dcv.after(dbar);
+function drawUi() {
+  const open = dbar.classList.contains('open');
+  dbar.querySelector('.dtools').hidden = !open;
+  dbar.querySelector('.dtog').setAttribute('aria-expanded', String(open));
+  dbar.querySelector('.dtog').classList.toggle('has', DRAW.items.length > 0);
+  dbar.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === DRAW.tool));
+  dbar.querySelector('.ddel').hidden = DRAW.sel < 0;
+}
+dbar.addEventListener('click', async e => {
+  const b = e.target.closest('button[data-d]');
+  if (!b) return;
+  const d = b.dataset.d;
+  if (d === 'toggle') { dbar.classList.toggle('open'); if (!dbar.classList.contains('open') && DRAW.tool) setTool(DRAW.tool); drawUi(); return; }
+  if (d === 'del') { if (DRAW.sel >= 0) { DRAW.items.splice(DRAW.sel, 1); DRAW.sel = -1; drawSave(); drawUi(); dcv.dataset.dirty = 1; } return; }
+  if (d === 'clear') {
+    if (!DRAW.items.length) return;
+    if (!(await ask({ title: '작도를 모두 지울까요?', text: `${labelOf(state.market)}에 그린 선 ${DRAW.items.length}개를 지웁니다.`, ok: '모두 지우기', danger: true }))) return;
+    DRAW.items = []; DRAW.sel = -1; drawSave(); drawUi(); dcv.dataset.dirty = 1;
+    return;
+  }
+  setTool(d);
+});
+document.addEventListener('keydown', e => {
+  if ($('vChart').hidden) return;
+  if (e.key === 'Escape' && DRAW.tool) setTool(DRAW.tool);
+  if ((e.key === 'Delete' || e.key === 'Backspace') && DRAW.sel >= 0 && !e.target.closest('input')) { DRAW.items.splice(DRAW.sel, 1); DRAW.sel = -1; drawSave(); drawUi(); dcv.dataset.dirty = 1; }
+});
+
+// ---------- 가상매매: 가상 잔고로 롱·숏 연습(레버리지 1~20배, 수수료 업비트 0.05%·바이낸스 0.04%) ----------
+const PFEE = { upbit: 0.0005, binance: 0.0004 };
+const PSEED = { KRW: 10000000, USDT: 10000 };
+var P = (() => {
+  try { const v = JSON.parse(store.get('paper', 'null')); if (v && v.bal) return v; } catch {}
+  return { bal: { ...PSEED }, pos: {}, orders: [], hist: [], seq: 0 };
+})();
+const paperSave = () => store.set('paper', JSON.stringify(P));
+const pcur = code => quoteOf(code);                       // 'KRW' | 'USDT'
+const fmtMoney = (code, v) => (pcur(code) === 'KRW' ? Math.round(v).toLocaleString('ko-KR') + '원' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' USDT');
+const fmtMoneyC = (c, v) => (c === 'KRW' ? Math.round(v).toLocaleString('ko-KR') + '원' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' USDT');
+const signed = (code, v) => (v > 0 ? '+' : v < 0 ? '−' : '') + fmtMoney(code, Math.abs(v));
+function paperCodes() { return P ? [...new Set([...Object.keys(P.pos), ...P.orders.map(o => o.code)])] : []; }
+const liqOf = pos => pos.entry * (1 - pos.side / pos.lev);  // 증거금이 다 사라지는 가격(유지증거금은 생략)
+const upnl = (pos, price) => pos.side * (price - pos.entry) * pos.qty;
+
+function openPos(code, side, price, margin, lev, sl, tp) {
+  const fee = margin * lev * PFEE[exOf(code)], qty = margin * lev / price;
+  const old = P.pos[code];
+  if (old && old.side === side) {
+    // 같은 방향이면 평균 단가로 합침(레버리지는 처음 것 유지)
+    const q = old.qty + qty;
+    old.entry = (old.entry * old.qty + price * qty) / q;
+    old.qty = q; old.margin += margin; old.fee += fee;
+    if (sl) old.sl = sl; if (tp) old.tp = tp;
+  } else {
+    P.pos[code] = { side, qty, entry: price, lev, margin, fee, sl: sl || null, tp: tp || null, at: Date.now() };
+  }
+}
+function closePos(code, price, frac, reason) {
+  const pos = P.pos[code];
+  if (!pos) return;
+  const q = pos.qty * frac, m = pos.margin * frac, openFee = pos.fee * frac;
+  const fee = price * q * PFEE[exOf(code)];
+  let pnl = pos.side * (price - pos.entry) * q;
+  if (reason === 'liq') pnl = -m;                          // 강제 청산: 증거금 전부 잃음
+  const back = Math.max(0, m + pnl - (reason === 'liq' ? 0 : fee));
+  P.bal[pcur(code)] += back;
+  const net = back - m - openFee;
+  P.hist.unshift({ code, side: pos.side, lev: pos.lev, entry: pos.entry, exit: price, qty: q, margin: m, net, reason, at: pos.at, end: Date.now() });
+  P.hist = P.hist.slice(0, 300);
+  if (frac >= 0.999) delete P.pos[code];
+  else { pos.qty -= q; pos.margin -= m; pos.fee -= openFee; }
+}
+const REASON = { manual: '직접 청산', sl: '손절', tp: '익절', liq: '강제 청산', flip: '반대 주문' };
+
+// 시세가 들어올 때마다: 지정가 체결, 손절·익절·강제 청산
+function paperTick(code, price) {
+  if (!P || !price) return;
+  let changed = false, note = null;
+  for (const o of P.orders.filter(o => o.code === code)) {
+    if ((o.side === 1 && price <= o.price) || (o.side === -1 && price >= o.price)) {
+      P.orders = P.orders.filter(x => x !== o);
+      P.bal[pcur(code)] += o.margin + o.fee;               // 묶어 둔 돈을 풀고 진입
+      enter(code, o.side, o.price, o.margin, o.lev, o.sl, o.tp, true);
+      note = `${labelOf(code)} 지정가 ${o.side === 1 ? '롱' : '숏'} 체결 · ${fmtP(code, o.price)}`;
+      changed = true;
+    }
+  }
+  const pos = P.pos[code];
+  if (pos) {
+    let why = null, at = price;
+    if (pos.side * (price - liqOf(pos)) <= 0) { why = 'liq'; at = liqOf(pos); }
+    else if (pos.sl && pos.side * (price - pos.sl) <= 0) { why = 'sl'; at = pos.sl; }
+    else if (pos.tp && pos.side * (price - pos.tp) >= 0) { why = 'tp'; at = pos.tp; }
+    if (why) {
+      closePos(code, at, 1, why);
+      const h = P.hist[0];
+      note = `${labelOf(code)} ${REASON[why]} · ${signed(code, h.net)}`;
+      changed = true;
+    }
+  }
+  if (changed) { paperSave(); paperChanged(); if (note) showToast(note, 4000); }
+  else if (pos || P.orders.some(o => o.code === code)) paperLive(code);
+}
+// 진입(반대 방향 포지션이 있으면 먼저 정리)
+function enter(code, side, price, margin, lev, sl, tp, silent) {
+  const c = pcur(code), fee = margin * lev * PFEE[exOf(code)];
+  if (P.pos[code] && P.pos[code].side !== side) closePos(code, price, 1, 'flip');
+  if (margin + fee > P.bal[c] + 1e-9) { if (!silent) showToast('주문 가능 금액이 모자라요', 2500); return false; }
+  P.bal[c] -= margin + fee;
+  openPos(code, side, price, margin, lev, sl, tp);
+  return true;
+}
+
+// ----- 차트 위 선: 진입가, 손절, 익절, 청산가, 지정가 주문 -----
+let pLines = [];
+function paperLines() {
+  pLines.forEach(l => { try { candleS.removePriceLine(l); } catch {} });
+  pLines = [];
+  const code = state.market, pos = P.pos[code];
+  const add = (price, color, title, style = 2) => { if (price > 0) pLines.push(candleS.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title })); };
+  if (pos) {
+    add(pos.entry, '#e8ecf2', `${pos.side === 1 ? '롱' : '숏'} ×${pos.lev}`, 0);
+    if (pos.sl) add(pos.sl, '#ff8a3d', '손절');
+    if (pos.tp) add(pos.tp, '#3dd6ff', '익절');
+    if (pos.lev > 1) add(liqOf(pos), '#f0454f', '청산', 3);
+  }
+  for (const o of P.orders.filter(o => o.code === code)) add(o.price, '#ffc93c', `지정가 ${o.side === 1 ? '롱' : '숏'}`, 1);
+}
+
+// ----- 차트 아래 막대 -----
+function paperBar() {
+  const code = state.market, pos = P.pos[code], t = state.tickers[code];
+  const info = $('pbInfo');
+  if (pos && t) {
+    const u = upnl(pos, t.price), r = u / pos.margin;
+    info.innerHTML = `<b class="${pos.side === 1 ? 'up' : 'down'}">${pos.side === 1 ? '롱' : '숏'} ×${pos.lev}</b> <span class="${cls(u)}">${signed(code, u)} (${pct(r)})</span>`;
+  } else {
+    const n = P.orders.filter(o => o.code === code).length;
+    info.innerHTML = `<span class="flat">가상매매 · ${fmtMoneyC(pcur(code), P.bal[pcur(code)])}</span>${n ? ` <small>지정가 ${n}건</small>` : ''}`;
+  }
+}
+function paperLive(code) {
+  if (code === state.market && !$('vChart').hidden) paperBar();
+  if ($('paperDlg').open && code === state.market) renderPaperPos();
+  const li = $('wl').querySelector(`li[data-code="${CSS.escape(code)}"] .bdg`);
+  if (li) li.innerHTML = badgeHtml(code);
+}
+function paperChanged() {
+  paperLines(); paperBar();
+  if ($('paperDlg').open) renderPaper();
+  if (state.fi === PAPER_FI) renderWatch(); else renderFolders();
+  resubscribe();
+}
+// 관심종목 줄 뱃지: 포지션 손익
+function paperBadge(code) {
+  const pos = P && P.pos[code], t = state.tickers[code];
+  if (pos) {
+    const r = t ? upnl(pos, t.price) / pos.margin : 0;
+    return `<i class="bd ${pos.side === 1 ? 'plong' : 'pshort'}">${pos.side === 1 ? '롱' : '숏'}×${pos.lev} ${t ? pct(r) : ''}</i>`;
+  }
+  return P && P.orders.some(o => o.code === code) ? '<i class="bd pord">지정가 대기</i>' : '';
+}
+
+// ----- 주문 창 -----
+const pf = { side: 1, type: 'market', lev: 1, tab: 'order' };
+function openPaper(side) {
+  if (side) pf.side = side;
+  pf.tab = 'order';
+  const t = state.tickers[state.market];
+  $('pfPrice').value = t ? +t.price : '';
+  $('pfMargin').value = '';
+  $('pfSl').value = ''; $('pfTp').value = '';
+  pf.lev = +store.get('paperLev', exOf(state.market) === 'binance' ? '10' : '1') || 1;
+  $('pfLev').value = pf.lev;
+  renderPaper();
+  $('paperDlg').showModal();
+}
+function pfNum(id) { const v = parseFloat(String($(id).value).replace(/,/g, '')); return Number.isFinite(v) && v > 0 ? v : null; }
+function renderPaper() {
+  const code = state.market, c = pcur(code);
+  $('pfTitle').textContent = `가상매매 · ${labelOf(code)}${exOf(code) === 'upbit' ? '/KRW' : ''}`;
+  document.querySelectorAll('#paperDlg [data-ptab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.ptab === pf.tab)));
+  $('pfOrder').hidden = pf.tab !== 'order';
+  $('pfAcct').hidden = pf.tab !== 'acct';
+  document.querySelectorAll('#paperDlg [data-pside]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.pside === pf.side)));
+  document.querySelectorAll('#paperDlg [data-ptype]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ptype === pf.type)));
+  $('pfPriceRow').hidden = pf.type !== 'limit';
+  $('pfLevVal').textContent = '×' + pf.lev;
+  $('pfAvail').textContent = fmtMoneyC(c, P.bal[c]);
+  $('pfUnit').textContent = c === 'KRW' ? '원' : 'USDT';
+  const t = state.tickers[code], price = pf.type === 'limit' ? pfNum('pfPrice') : t && t.price, m = pfNum('pfMargin');
+  let est = '';
+  if (price && m) {
+    const qty = m * pf.lev / price, fee = m * pf.lev * PFEE[exOf(code)];
+    est = `수량 ${qty.toLocaleString('en-US', { maximumSignificantDigits: 6 })} · 수수료 ${fmtMoneyC(c, fee)}`;
+    if (pf.lev > 1) est += ` · 청산가 ${fmtP(code, price * (1 - pf.side / pf.lev))}`;
+  }
+  $('pfEst').textContent = est;
+  const sb = $('pfSubmit');
+  sb.textContent = `${pf.type === 'limit' ? '지정가 ' : ''}${pf.side === 1 ? '롱' : '숏'} 주문`;
+  sb.className = 'solid psubmit ' + (pf.side === 1 ? 'long' : 'short');
+  renderPaperPos();
+  if (pf.tab === 'acct') renderAcct();
+}
+function renderPaperPos() {
+  const code = state.market, pos = P.pos[code], t = state.tickers[code];
+  let h = '';
+  if (pos) {
+    const u = t ? upnl(pos, t.price) : 0;
+    h += `<div class="ppos">
+      <div class="pposh"><b class="${pos.side === 1 ? 'up' : 'down'}">${pos.side === 1 ? '롱' : '숏'} ×${pos.lev}</b><span class="${cls(u)}">${signed(code, u)} (${pct(u / pos.margin)})</span></div>
+      <dl><dt>진입가</dt><dd>${fmtP(code, pos.entry)}</dd><dt>현재가</dt><dd>${t ? fmtP(code, t.price) : '-'}</dd>
+      <dt>증거금</dt><dd>${fmtMoney(code, pos.margin)}</dd><dt>청산가</dt><dd>${pos.lev > 1 ? fmtP(code, liqOf(pos)) : '없음'}</dd>
+      <dt>손절</dt><dd>${pos.sl ? fmtP(code, pos.sl) : '-'}</dd><dt>익절</dt><dd>${pos.tp ? fmtP(code, pos.tp) : '-'}</dd></dl>
+      <div class="pbtns"><button data-pclose="0.5" class="ghost">50% 청산</button><button data-pclose="1" class="solid">전체 청산</button></div>
+    </div>`;
+  }
+  const os = P.orders.filter(o => o.code === code);
+  if (os.length) h += `<ul class="pords">${os.map(o => `<li><span class="${o.side === 1 ? 'up' : 'down'}">지정가 ${o.side === 1 ? '롱' : '숏'} ×${o.lev}</span><span>${fmtP(code, o.price)} · ${fmtMoney(code, o.margin)}</span><button data-pcancel="${o.id}" class="ghost">취소</button></li>`).join('')}</ul>`;
+  $('pfPos').innerHTML = h;
+}
+function renderAcct() {
+  const rows = ['KRW', 'USDT'].map(c => {
+    let eq = P.bal[c];
+    for (const [code, pos] of Object.entries(P.pos)) if (pcur(code) === c) { const t = state.tickers[code]; eq += pos.margin + (t ? upnl(pos, t.price) : 0); }
+    for (const o of P.orders) if (pcur(o.code) === c) eq += o.margin + o.fee;
+    const r = eq / PSEED[c] - 1;
+    return `<div class="pacc"><span>${c === 'KRW' ? '원화(업비트)' : 'USDT(바이낸스)'}</span><b>${fmtMoneyC(c, eq)}</b><small class="${cls(r)}">${pct(r)}</small></div>`;
+  }).join('');
+  const done = P.hist, win = done.filter(h => h.net > 0).length;
+  const pos = Object.entries(P.pos).map(([code, p]) => {
+    const t = state.tickers[code], u = t ? upnl(p, t.price) : 0;
+    return `<li><button data-pgo="${esc(code)}">${esc(labelOf(code))}</button><span class="${p.side === 1 ? 'up' : 'down'}">${p.side === 1 ? '롱' : '숏'}×${p.lev}</span><span class="${cls(u)}">${pct(u / p.margin)}</span></li>`;
+  }).join('');
+  const hist = done.slice(0, 50).map(h => `<li><span>${esc(labelOf(h.code))} <small class="${h.side === 1 ? 'up' : 'down'}">${h.side === 1 ? '롱' : '숏'}×${h.lev}</small></span><span><small>${REASON[h.reason] || ''}</small></span><span class="${cls(h.net)}">${signed(h.code, h.net)}</span></li>`).join('');
+  $('pfAcct').innerHTML = `
+    ${rows}
+    <p class="pstat">거래 ${done.length}건 · 승률 ${done.length ? Math.round(win / done.length * 100) : 0}%</p>
+    ${pos ? `<h3>보유 포지션</h3><ul class="plist">${pos}</ul>` : ''}
+    <h3>거래 기록</h3>${hist ? `<ul class="plist">${hist}</ul>` : '<p class="hint2">아직 끝난 거래가 없어요.</p>'}
+    <button id="pfReset" class="ghost preset">가상 계좌 처음부터 다시(원화 1,000만 원 · 1만 USDT)</button>`;
+}
+$('paperDlg').addEventListener('input', e => {
+  if (e.target.id === 'pfLev') { pf.lev = +e.target.value; store.set('paperLev', String(pf.lev)); }
+  renderPaper();
+});
+$('paperDlg').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const code = state.market, c = pcur(code);
+  if (b.dataset.ptab) { pf.tab = b.dataset.ptab; renderPaper(); return; }
+  if (b.dataset.pside) { pf.side = +b.dataset.pside; renderPaper(); return; }
+  if (b.dataset.ptype) { pf.type = b.dataset.ptype; renderPaper(); return; }
+  if (b.dataset.ppct) {
+    const k = +b.dataset.ppct / 100, avail = P.bal[c] / (1 + pf.lev * PFEE[exOf(code)]);
+    $('pfMargin').value = c === 'KRW' ? Math.floor(avail * k) : Math.floor(avail * k * 100) / 100;
+    renderPaper(); return;
+  }
+  if (b.dataset.psl) {
+    const t = state.tickers[code], base = (pf.type === 'limit' ? pfNum('pfPrice') : t && t.price);
+    if (!base) return;
+    const k = +b.dataset.psl / 100, d = pdec(code, base);
+    $(b.dataset.pfield).value = (base * (1 + (b.dataset.pfield === 'pfSl' ? -k : k) * pf.side)).toFixed(d);
+    renderPaper(); return;
+  }
+  if (b.id === 'pfClose') { $('paperDlg').close(); return; }
+  if (b.id === 'pfSubmit') {
+    const t = state.tickers[code], m = pfNum('pfMargin'), sl = pfNum('pfSl'), tp = pfNum('pfTp');
+    if (!t) { showToast('현재가를 받는 중이에요. 잠시 뒤 다시 눌러 주세요', 2500); return; }
+    if (!m) { showToast('증거금을 넣어 주세요', 2000); return; }
+    const price = pf.type === 'limit' ? pfNum('pfPrice') : t.price;
+    if (!price) { showToast('지정가를 넣어 주세요', 2000); return; }
+    if (sl && pf.side * (sl - price) >= 0) { showToast(`손절가는 ${pf.side === 1 ? '진입가보다 낮게' : '진입가보다 높게'} 넣어 주세요`, 2500); return; }
+    if (tp && pf.side * (tp - price) <= 0) { showToast(`익절가는 ${pf.side === 1 ? '진입가보다 높게' : '진입가보다 낮게'} 넣어 주세요`, 2500); return; }
+    const fee = m * pf.lev * PFEE[exOf(code)];
+    if (pf.type === 'limit' && pf.side * (t.price - price) > 0) {
+      if (m + fee > P.bal[c]) { showToast('주문 가능 금액이 모자라요', 2500); return; }
+      P.bal[c] -= m + fee;
+      P.orders.push({ id: ++P.seq, code, side: pf.side, price, margin: m, fee, lev: pf.lev, sl, tp, at: Date.now() });
+      showToast(`지정가 ${pf.side === 1 ? '롱' : '숏'} 주문을 걸었어요 · ${fmtP(code, price)}`, 2500);
+    } else {
+      // 지정가가 이미 현재가보다 유리하면 바로 체결
+      if (!enter(code, pf.side, pf.type === 'limit' ? price : t.price, m, pf.lev, sl, tp)) return;
+      showToast(`${pf.side === 1 ? '롱' : '숏'} ×${pf.lev} 진입 · ${fmtP(code, pf.type === 'limit' ? price : t.price)}`, 2500);
+    }
+    paperSave(); paperChanged();
+    $('pfMargin').value = '';
+    renderPaper();
+    return;
+  }
+  if (b.dataset.pclose) {
+    const t = state.tickers[code];
+    if (!t || !P.pos[code]) return;
+    closePos(code, t.price, +b.dataset.pclose, 'manual');
+    showToast(`청산 · ${signed(code, P.hist[0].net)}`, 2500);
+    paperSave(); paperChanged(); return;
+  }
+  if (b.dataset.pcancel) {
+    const o = P.orders.find(x => x.id === +b.dataset.pcancel);
+    if (!o) return;
+    P.bal[pcur(o.code)] += o.margin + o.fee;
+    P.orders = P.orders.filter(x => x !== o);
+    paperSave(); paperChanged(); return;
+  }
+  if (b.dataset.pgo) { $('paperDlg').close(); location.hash = 'chart'; select(b.dataset.pgo); return; }
+  if (b.id === 'pfReset') {
+    if (!(await ask({ title: '가상 계좌를 처음부터 다시 시작할까요?', text: '포지션, 주문, 거래 기록이 모두 지워지고 잔고가 원화 1,000만 원 · 1만 USDT로 돌아가요.', ok: '다시 시작', danger: true }))) return;
+    P = { bal: { ...PSEED }, pos: {}, orders: [], hist: [], seq: 0 };
+    paperSave(); paperChanged(); return;
+  }
+});
+$('pbLong').addEventListener('click', () => openPaper(1));
+$('pbShort').addEventListener('click', () => openPaper(-1));
+$('pbInfo').addEventListener('click', () => { openPaper(); pf.tab = P.pos[state.market] || P.orders.some(o => o.code === state.market) ? 'order' : 'acct'; renderPaper(); });
+
+// 관심종목의 '가상매매' 폴더(포지션·주문이 있는 종목이 자동으로 모임)
+const PAPER_FI = 5;
+
 // ---------- 시작 ----------
 renderTF();
 buildIndicators();
@@ -2219,6 +2774,7 @@ loadTickers([...favs(), state.market]);
 connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
+drawLoad(); paperLines(); paperBar();
 // 테스트용: 화면 상태 읽기
 window.SUBRO_DEBUG = { state, chart, M };
 }
