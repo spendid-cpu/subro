@@ -45,6 +45,10 @@ ol b{color:var(--ink)}
 .qr div{flex:none;background:#fff;border-radius:8px;padding:8px;line-height:0}
 .qr div svg{width:132px;height:132px}
 .qr p{margin:0;color:var(--mut);font-size:14px}
+.howto{background:color-mix(in srgb,var(--acc) 10%,var(--panel));border:1px solid color-mix(in srgb,var(--acc) 50%,transparent);border-radius:12px;padding:14px 16px}
+.howto p{margin:0 0 6px;font-weight:700}
+.howto ol{padding:0 0 0 20px;margin:0;color:var(--ink)}
+.howto .btn{margin-top:12px;min-height:46px;font-size:15px}
 .note{margin-top:28px;color:#5d6574;font-size:13px}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 </style>
@@ -64,7 +68,8 @@ ol b{color:var(--ink)}
 
   <div class="cta">
     <p id="already" class="done" hidden>이미 앱으로 설치되어 있어요</p>
-    <button id="installBtn" class="btn primary" hidden>앱 설치하기</button>
+    <button id="installBtn" class="btn primary">앱 설치하기</button>
+    <div id="howto" class="howto" hidden role="status"></div>
     <a class="btn secondary" href="../">설치 없이 웹에서 바로 열기</a>
   </div>
 
@@ -122,6 +127,8 @@ ol b{color:var(--ink)}
   const ua = navigator.userAgent;
   const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const os = ios ? 'ios' : /SamsungBrowser/.test(ua) ? 'samsung' : /Android/.test(ua) ? 'chrome' : 'desktop';
+  // 카카오톡·네이버·인스타그램 등 앱 안 브라우저는 설치를 못 함
+  const inapp = /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp|; wv\)/i.test(ua) || (ios && !/Safari\//.test(ua)) || (ios && /CriOS|FxiOS|EdgiOS/.test(ua));
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
   // 지금 쓰는 브라우저의 안내를 펼쳐 둠
@@ -131,25 +138,54 @@ ol b{color:var(--ink)}
     mine.querySelector('[data-me]').hidden = false;
     mine.parentNode.prepend(mine);
   }
-  if (standalone) $('already').hidden = false;
+  if (standalone) { $('already').hidden = false; $('installBtn').hidden = true; }
 
   let deferred = null;
   addEventListener('beforeinstallprompt', e => {
     e.preventDefault();
     deferred = e;
-    $('installBtn').hidden = false;
+    $('howto').hidden = true;
   });
   addEventListener('appinstalled', () => {
     $('installBtn').hidden = true;
     $('already').hidden = false;
   });
+  // 바로 설치 창을 띄울 수 없는 브라우저에서는 그 자리에서 방법을 보여 줌
+  const here = location.href.split('#')[0];
+  function howto() {
+    let html;
+    if (inapp) {
+      const android = /Android/.test(ua);
+      const kakao = /KAKAOTALK/i.test(ua);
+      const open = kakao ? 'kakaotalk://web/openExternal?url=' + encodeURIComponent(here)
+        : android ? 'intent://' + here.replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;end' : '';
+      html = `<p>지금은 ${kakao ? '카카오톡' : '앱'} 안의 브라우저라서 설치할 수 없어요</p>
+        <ol>${ios ? '<li>오른쪽 아래(또는 위) <b>⋯ / 공유</b> 버튼을 눌러요.</li><li><b>Safari로 열기</b>를 눌러요.</li><li>Safari에서 이 페이지의 설치 버튼을 다시 눌러요.</li>'
+          : '<li>오른쪽 위 <b>⋮</b> 메뉴를 눌러요.</li><li><b>다른 브라우저로 열기</b>(Chrome 또는 삼성 인터넷)를 눌러요.</li><li>열린 페이지에서 설치 버튼을 다시 눌러요.</li>'}</ol>
+        ${open ? `<a class="btn primary" href="${open}">${kakao ? '외부 브라우저로 열기' : 'Chrome으로 열기'}</a>` : ''}`;
+    } else if (os === 'ios') {
+      html = `<p>아이폰은 이렇게 설치해요</p><ol><li>화면 아래 <b>공유 버튼(네모에 ↑)</b>을 눌러요.</li><li>목록을 내려 <b>홈 화면에 추가</b>를 눌러요.</li><li>오른쪽 위 <b>추가</b>를 눌러요.</li></ol>`;
+    } else if (os === 'samsung') {
+      html = `<p>삼성 인터넷은 이렇게 설치해요</p><ol><li>주소창 오른쪽에 <b>↓ 설치 아이콘</b>이 보이면 눌러요.</li><li>없으면 아래쪽 <b>≡ 메뉴</b> → <b>현재 페이지 추가</b> → <b>홈 화면</b>을 눌러요.</li></ol>`;
+    } else if (os === 'chrome') {
+      html = `<p>크롬은 이렇게 설치해요</p><ol><li>오른쪽 위 <b>⋮</b> 메뉴를 눌러요.</li><li><b>앱 설치</b> 또는 <b>홈 화면에 추가</b> → <b>설치</b>를 눌러요.</li></ol><p style="font-weight:400;color:var(--mut);margin-top:8px">이미 설치했다면 홈 화면에서 SUBRO 아이콘을 찾아보세요.</p>`;
+    } else {
+      html = `<p>PC 크롬·엣지는 이렇게 설치해요</p><ol><li>주소창 오른쪽의 <b>설치 아이콘(모니터에 ↓)</b>을 눌러요.</li><li>휴대폰에 설치하려면 아래 QR 코드를 휴대폰 카메라로 찍어요.</li></ol>`;
+    }
+    $('howto').innerHTML = html;
+    $('howto').hidden = false;
+    $('howto').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  if (inapp) $('installBtn').textContent = '설치 방법 보기';
+  else if (os === 'ios') $('installBtn').textContent = '홈 화면에 추가하는 방법';
   $('installBtn').addEventListener('click', async () => {
-    if (!deferred) return;
+    if (!deferred) { howto(); return; }
     deferred.prompt();
-    await deferred.userChoice.catch(() => {});
+    const r = await deferred.userChoice.catch(() => null);
     deferred = null;
-    $('installBtn').hidden = true;
+    if (r && r.outcome === 'accepted') $('installBtn').hidden = true;
   });
+  if (inapp) howto();
 
   const url = location.origin + location.pathname;
   $('dlUrl').textContent = url;
