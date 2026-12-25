@@ -371,3 +371,6 @@ body.on-chart .chartwrap{padding-bottom:0}
 .pgrip i{width:34px;height:4px;border-radius:2px;background:#3a4250;transition:background .15s,width .15s}
 .pgrip:hover i,.pgrip.on i{background:var(--acc);width:48px}
 .pgrip.on::before{content:"";position:absolute;left:0;right:0;top:10px;height:2px;background:rgba(255,201,60,.5)}
+/* 여러 차트: 아래 창 지표가 있으면 그만큼 카드가 길어짐 */
+.mcard{--msub:0}
+.mchart{height:calc(clamp(220px,34vh,340px) + var(--msub) * 90px)}

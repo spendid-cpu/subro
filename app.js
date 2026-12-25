@@ -2206,7 +2206,7 @@ function mCreate(code) {
   const box = el.querySelector('.mchart');
   const chart = LC.createChart(box, {
     autoSize: true,
-    layout: { background: { color: '#101318' }, textColor: '#8a93a3', fontSize: 11 },
+    layout: { background: { color: '#101318' }, textColor: '#8a93a3', fontSize: 11, panes: { separatorColor: '#252b35', separatorHoverColor: '#3a4250', enableResize: false } },
     grid: { vertLines: { color: '#1b2029' }, horzLines: { color: '#1b2029' } },
     rightPriceScale: { borderColor: '#252b35', minimumWidth: M_AXIS_W, scaleMargins: { top: 0.1, bottom: 0.2 } },
     timeScale: { borderColor: '#252b35', timeVisible: true, secondsVisible: false, rightOffset: 6 },
@@ -2252,7 +2252,7 @@ function mCreate(code) {
   return o;
 }
 
-// 켜 둔 '캔들 위' 지표만 그림(아래 창 지표는 여러 차트에서는 생략)
+// 켜 둔 지표를 그림: 캔들 위 지표 + 아래 창 지표
 function mBuild(o) {
   o.ind.forEach(x => o.chart.removeSeries(x.series));
   o.ind = [];
@@ -2275,15 +2275,44 @@ function mBuild(o) {
       o.ind.push({ id: d.id, key, series: s, breaks: !!ln.breaks });
     }
   }
+  // 아래 창 지표(RSI·스토캐스틱 RSI 등): 종목마다 자기 창에, 메인 차트에서 정한 수치·높이 비율 그대로
+  let pane = 0;
+  for (const d of IND) {
+    if (!d.on || d.pane !== 'sub' || !SPEC[d.id]) continue;
+    const sp = SPEC[d.id];
+    pane++;
+    if (sp.hist) {
+      const h = o.chart.addSeries(LC.HistogramSeries, { priceLineVisible: false, lastValueVisible: false, base: 0 }, pane);
+      o.ind.push({ id: d.id, key: sp.hist, series: h, hist: true });
+    }
+    let first = null;
+    for (const [key, ln] of Object.entries(sp.lines)) {
+      const s = o.chart.addSeries(LC.LineSeries, {
+        color: ln.color, lineWidth: ln.lineWidth || 1, lineStyle: ln.lineStyle || 0,
+        priceLineVisible: false, lastValueVisible: !!ln.lastValueVisible, crosshairMarkerVisible: false,
+        ...(sp.fixed ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: sp.fixed[0], maxValue: sp.fixed[1] } }) } : {}),
+        ...(sp.fmt ? { priceFormat: { type: 'custom', formatter: sp.fmt, minMove: 0.0001 } } : {}),
+      }, pane);
+      first = first || s;
+      o.ind.push({ id: d.id, key, series: s });
+    }
+    if (sp.levels && first) (typeof sp.levels === 'function' ? sp.levels() : sp.levels).forEach(v => first.createPriceLine({ price: v, color: '#4a5260', lineWidth: 1, lineStyle: 2, axisLabelVisible: false }));
+  }
+  // 남은 빈 창 정리 후 높이: 아래 창 하나당 카드가 그만큼 길어짐
+  while (o.chart.panes().length > pane + 1) o.chart.removePane(o.chart.panes().length - 1);
+  o.el.style.setProperty('--msub', pane);
+  const ids = ['main', ...IND.filter(d => d.on && d.pane === 'sub' && SPEC[d.id]).map(d => d.id)];
+  o.chart.panes().forEach((pn, i) => pn.setStretchFactor(paneFactor(ids[i]) * (i === 0 ? 1 : 1)));
 }
 function mDraw(o) {
   const cs = o.cs;
   o.candleS.setData(cs);
   if (o.volS) o.volS.setData(cs.map(volBar));
   const data = {};
-  for (const d of IND) if (d.on && d.pane === 'main' && SPEC[d.id]) data[d.id] = SPEC[d.id].calc(cs.map(c => c.close), cs);
+  for (const d of IND) if (d.on && SPEC[d.id]) { try { data[d.id] = SPEC[d.id].calc(cs.map(c => c.close), cs); } catch { data[d.id] = {}; } }
   for (const x of o.ind) {
-    const arr = data[x.id][x.key];
+    const arr = data[x.id]?.[x.key] || [];
+    if (x.hist) { x.series.setData(cs.flatMap((c, i) => (arr[i] == null ? [] : [{ time: c.time, value: arr[i], color: arr[i] >= 0 ? 'rgba(46,204,113,.6)' : 'rgba(240,69,79,.6)' }]))); continue; }
     x.series.setData(x.breaks ? gapLine(arr, cs) : cs.flatMap((c, i) => (arr[i] == null ? [] : [{ time: c.time, value: arr[i] }])));
   }
   o.marks.setMarkers(data.csr ? data.csr.marks.filter(m => m.t === 'L' || m.t === 'S').map(({ i, t }) => (t === 'L'
@@ -3093,7 +3122,7 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 28';
+$('ver').textContent = '버전 29';
 // 테스트용: 화면 상태 읽기
 window.SUBRO_DEBUG = { state, chart, M };
 }
