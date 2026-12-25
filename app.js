@@ -303,8 +303,12 @@ function ask({ title, text = '', ok = '확인', danger = false, input = null }) 
 }
 
 // ---------- 화면 전환 ----------
+let lastView = null;
 function route() {
   const view = location.hash === '#chart' ? 'chart' : location.hash === '#multi' ? 'multi' : 'watch';
+  // 화면이 바뀌면(휴대폰 뒤로 가기 포함) 열려 있던 창은 닫음
+  if (lastView && lastView !== view) document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  lastView = view;
   const chart = view === 'chart';
   $('vChart').hidden = !chart;
   $('vWatch').hidden = view !== 'watch';
@@ -1839,7 +1843,11 @@ function showMsg(text, withRetry) {
 }
 const hideMsg = () => { $('msg').hidden = true; };
 let toastT = null;
+const TOAST_HOME = $('toast').parentElement;
 function showToast(text, ms) {
+  // 창(주문 창 등)이 열려 있으면 그 위에 보이도록 창 안으로 옮김
+  const host = [...document.querySelectorAll('dialog[open]')].pop() || TOAST_HOME;
+  if ($('toast').parentElement !== host) host.appendChild($('toast'));
   $('toast').textContent = text;
   $('toast').hidden = false;
   clearTimeout(toastT);
@@ -1921,7 +1929,10 @@ function renderList() {
   const rows = Object.values(state.markets)
     .filter(m => m.ex === ex)
     .filter(m => !q || m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q) || m.en.toLowerCase().includes(q))
-    .sort((a, b) => (state.tickers[b.code]?.turnover || 0) - (state.tickers[a.code]?.turnover || 0));
+    // 심볼이 정확히 같은 것 → 이름·심볼이 검색어로 시작하는 것 → 거래대금 순
+    .map(m => [m, !q ? 2 : (m.label.toLowerCase() === q || m.name.toLowerCase() === q) ? 0 : (m.label.toLowerCase().startsWith(q) || m.name.toLowerCase().startsWith(q) || m.en.toLowerCase().startsWith(q)) ? 1 : 2])
+    .sort((a, b) => a[1] - b[1] || (state.tickers[b[0].code]?.turnover || 0) - (state.tickers[a[0].code]?.turnover || 0))
+    .map(x => x[0]);
   if (!marketsLoaded[ex]) { $('list').innerHTML = '<li class="note">종목을 불러오는 중…</li>'; return; }
   $('list').innerHTML = rows.length ? rows.slice(0, 300).map(m => {
     const t = state.tickers[m.code];
@@ -2603,7 +2614,7 @@ function drawItem(it, selected) {
       const qx = it.type === 'hline' ? Math.min(pw - 90, Math.max(40, q.x)) : q.x;
       dctx.fillStyle = 'rgba(255,255,255,.18)'; dctx.beginPath(); dctx.arc(qx, q.y, 13, 0, Math.PI * 2); dctx.fill();
       dctx.fillStyle = '#fff'; dctx.beginPath(); dctx.arc(qx, q.y, 5, 0, Math.PI * 2); dctx.fill();
-      if (it.type !== 'hline') label(fmtP(state.market, pt.p), qx + 16, q.y, '#fff');
+      if (it.type === 'trend' || it.type === 'box') label(fmtP(state.market, pt.p), qx + 16, q.y, '#fff'); // 피보는 단계 글자에 이미 가격이 있음
     });
   }
   dctx.restore();
@@ -2688,8 +2699,8 @@ dcv.addEventListener('pointerup', e => {
   if (Math.hypot(x - x0, y - y0) > 14) finish(snap(x, y)); // 끌어서 그린 경우
   else if (e.pointerType !== 'mouse') {
     // 손가락으로 한 번 누르면 기본 크기로 바로 만들고, 끝점을 끌어서 맞추게 함
-    const { pw } = paneBox(), x2 = Math.min(pw - 20, x0 + 110), x1 = x2 - 110;
-    const dy = DRAW.tool === 'trend' ? -60 : 70;
+    const { pw } = paneBox(), w = Math.min(170, pw * 0.5), x2 = Math.min(pw - 20, x0 + w), x1 = x2 - w;
+    const dy = DRAW.tool === 'trend' ? -70 : 130; // 피보나치·박스는 글자가 겹치지 않게 넉넉히
     finish({ t: xToT(x2), p: yToP(y0 + (DRAW.tool === 'trend' ? dy : dy)) }, { t: xToT(x1), p: yToP(y0) });
   }
 });
@@ -3057,7 +3068,9 @@ $('paperDlg').addEventListener('click', async e => {
   }
   if (b.id === 'pfClose') { $('paperDlg').close(); return; }
   if (b.id === 'pfSubmit') {
-    const t = state.tickers[code], m = pfNum('pfMargin'), sl = pfNum('pfSl'), tp = pfNum('pfTp');
+    // 실시간 시세가 아직 없으면 차트의 마지막 봉 가격으로
+    const lastC = code === state.market && state.candles.length ? state.candles[state.candles.length - 1].close : null;
+    const t = state.tickers[code] || (lastC ? { price: lastC } : null), m = pfNum('pfMargin'), sl = pfNum('pfSl'), tp = pfNum('pfTp');
     if (!t) { showToast('현재가를 받는 중이에요. 잠시 뒤 다시 눌러 주세요', 2500); return; }
     if (!m) { showToast('증거금을 넣어 주세요', 2000); return; }
     const price = pf.type === 'limit' ? pfNum('pfPrice') : t.price;
@@ -3122,7 +3135,7 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 29';
+$('ver').textContent = '버전 30';
 // 테스트용: 화면 상태 읽기
 window.SUBRO_DEBUG = { state, chart, M };
 }

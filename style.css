@@ -374,3 +374,5 @@ body.on-chart .chartwrap{padding-bottom:0}
 /* 여러 차트: 아래 창 지표가 있으면 그만큼 카드가 길어짐 */
 .mcard{--msub:0}
 .mchart{height:calc(clamp(220px,34vh,340px) + var(--msub) * 90px)}
+dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-index:20}
+.chartwrap > .toast{bottom:64px}
