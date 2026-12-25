@@ -970,7 +970,9 @@ const IND = [
   { id: 'csr',  name: 'My Cloud SR', desc: '1분 구름 60·200 · 큰 추세 1200 · 구름 되돌림 신호와 손익(R) 계산', pane: 'main', on: false },
   { id: 'vol',  name: '거래량', desc: '캔들 아래 막대', pane: 'main', on: true },
   { id: 'rsi',  name: 'RSI', desc: '14 · 기준선 70/30', pane: 'sub', on: false },
-  { id: 'srsi', name: '스토캐스틱 RSI', desc: '14, 14, 3, 3 · 기준선 80/20', pane: 'sub', on: true },
+  { id: 'srsi', name: '스토캐스틱 RSI ① 빠름', desc: '', pane: 'sub', on: true },
+  { id: 'srsi2', name: '스토캐스틱 RSI ② 중간', desc: '', pane: 'sub', on: false },
+  { id: 'srsi3', name: '스토캐스틱 RSI ③ 느림', desc: '', pane: 'sub', on: false },
   { id: 'stoch', name: '스토캐스틱 슬로우', desc: '14, 3, 3 · 기준선 80/20', pane: 'sub', on: false },
   { id: 'macd', name: 'MACD', desc: '12, 26, 9', pane: 'sub', on: true },
   { id: 'dmi',  name: 'DMI / ADX', desc: '14 · +DI, -DI, ADX', pane: 'sub', on: false },
@@ -991,36 +993,86 @@ const isOn = id => IND.find(d => d.id === id).on;
 
 // 지표마다 그릴 선들: calc(종가, 봉들)이 { 키: 배열 }을 돌려주고, lines가 키별 모양을 정함
 const C = { ma: ['#ffc93c', '#c77dff', '#4dd4ac'], ema: ['#ff8a3d', '#3dd6ff'], bb: '#8f9bb3', k: '#3dd6ff', d: '#ff8a3d', rsi: '#c77dff', macd: '#3dd6ff', sig: '#ff8a3d' };
+// ---------- 지표 수치(사용자가 직접 바꿀 수 있음) ----------
+// [키, 이름, 기본값, 최소, 최대, 간격]
+const IP = {
+  ma:    [['a', '1번 기간', 7, 1, 500, 1], ['b', '2번 기간', 25, 1, 500, 1], ['c', '3번 기간', 99, 1, 1000, 1]],
+  ema:   [['a', '1번 기간', 20, 1, 500, 1], ['b', '2번 기간', 60, 1, 1000, 1]],
+  bb:    [['n', '기간', 20, 2, 300, 1], ['k', '표준편차 배수', 2, 0.5, 5, 0.1]],
+  ichi:  [['c', '전환선', 9, 1, 100, 1], ['b', '기준선', 26, 1, 200, 1], ['s', '선행스팬2', 52, 1, 300, 1], ['d', '이동(후행)', 26, 1, 200, 1]],
+  psar:  [['st', '가속도', 0.02, 0.001, 0.2, 0.001], ['mx', '최대 가속도', 0.2, 0.01, 1, 0.01]],
+  rsi:   [['n', '기간', 14, 2, 200, 1], ['hi', '위 기준선', 70, 50, 100, 1], ['lo', '아래 기준선', 30, 0, 50, 1]],
+  srsi:  [['r', 'RSI 기간', 14, 2, 200, 1], ['s', '스토캐스틱 기간', 14, 2, 200, 1], ['k', '%K', 3, 1, 50, 1], ['d', '%D', 3, 1, 50, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
+  srsi2: [['r', 'RSI 기간', 21, 2, 200, 1], ['s', '스토캐스틱 기간', 21, 2, 200, 1], ['k', '%K', 5, 1, 50, 1], ['d', '%D', 5, 1, 50, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
+  srsi3: [['r', 'RSI 기간', 34, 2, 300, 1], ['s', '스토캐스틱 기간', 34, 2, 300, 1], ['k', '%K', 8, 1, 50, 1], ['d', '%D', 8, 1, 50, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
+  stoch: [['n', '기간', 14, 2, 200, 1], ['k', '%K', 3, 1, 50, 1], ['d', '%D', 3, 1, 50, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
+  macd:  [['f', '빠른선', 12, 1, 200, 1], ['s', '느린선', 26, 2, 400, 1], ['g', '시그널', 9, 1, 100, 1]],
+  dmi:   [['n', '기간', 14, 2, 200, 1], ['lv', 'ADX 기준선', 25, 0, 100, 1]],
+  cci:   [['n', '기간', 20, 2, 200, 1], ['hi', '위 기준선', 100, 0, 400, 10], ['lo', '아래 기준선', -100, -400, 0, 10]],
+  willr: [['n', '기간', 14, 2, 200, 1], ['hi', '위 기준선', -20, -50, 0, 1], ['lo', '아래 기준선', -80, -100, -50, 1]],
+  mfi:   [['n', '기간', 14, 2, 200, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
+  atr:   [['n', '기간', 14, 1, 200, 1]],
+};
+let PRM = {};
+try { PRM = JSON.parse(store.get('indPrm', '{}')) || {}; } catch { PRM = {}; }
+const pv = (id, k) => { const d = IP[id].find(x => x[0] === k); const v = PRM[id]?.[k]; return v == null || !isFinite(v) ? d[2] : v; };
+function setPv(id, k, v) {
+  const d = IP[id].find(x => x[0] === k);
+  v = Math.min(d[4], Math.max(d[3], +v));
+  if (d[5] >= 1) v = Math.round(v);
+  PRM[id] = { ...PRM[id], [k]: v };
+  if (v === d[2]) delete PRM[id][k];
+  store.set('indPrm', JSON.stringify(PRM));
+  return v;
+}
+const lv2 = id => [pv(id, 'hi'), pv(id, 'lo')];
+// 지표 목록에 보여 줄 설명(지금 수치 반영)
+const IND_TAIL = { ichi: '전환·기준·선행·후행', psar: '점', rsi: '', srsi: '', stoch: '', dmi: '+DI, -DI, ADX', atr: '평균 변동폭', mfi: '거래량 반영 RSI' };
+function descOf(d) {
+  const ps = IP[d.id];
+  if (!ps) return d.desc;
+  const main = ps.filter(x => x[0] !== 'hi' && x[0] !== 'lo' && x[0] !== 'lv').map(x => pv(d.id, x[0]));
+  let s = d.id === 'ma' ? 'MA ' + main.join(' · ') : d.id === 'ema' ? 'EMA ' + main.join(' · ') : d.id === 'bb' ? `${main[0]}, ${main[1]}σ` : main.join(', ');
+  if (IND_TAIL[d.id]) s += ' · ' + IND_TAIL[d.id];
+  if (ps.some(x => x[0] === 'hi')) s += ` · 기준선 ${pv(d.id, 'hi')}/${pv(d.id, 'lo')}`;
+  if (d.id === 'dmi') s += ` · 기준선 ${pv('dmi', 'lv')}`;
+  return s;
+}
+
 const SPEC = {
-  ma:   { calc: a => ({ m7: sma(a, 7), m25: sma(a, 25), m99: sma(a, 99) }),
+  ma:   { calc: a => ({ m7: sma(a, pv('ma', 'a')), m25: sma(a, pv('ma', 'b')), m99: sma(a, pv('ma', 'c')) }),
           lines: { m7: { color: C.ma[0], title: '' }, m25: { color: C.ma[1] }, m99: { color: C.ma[2] } } },
-  ema:  { calc: a => ({ e20: ema(a, 20), e60: ema(a, 60) }),
+  ema:  { calc: a => ({ e20: ema(a, pv('ema', 'a')), e60: ema(a, pv('ema', 'b')) }),
           lines: { e20: { color: C.ema[0] }, e60: { color: C.ema[1] } } },
-  bb:   { calc: a => bollinger(a, 20, 2),
+  bb:   { calc: a => bollinger(a, pv('bb', 'n'), pv('bb', 'k')),
           lines: { up: { color: C.bb }, mid: { color: C.bb, lineStyle: 2 }, lo: { color: C.bb } } },
-  rsi:  { calc: a => ({ r: rsi(a, 14) }),
-          lines: { r: { color: C.rsi, title: 'RSI', lastValueVisible: true } }, levels: [70, 30], fixed: [0, 100] },
-  srsi: { calc: a => stochRsi(a, 14, 14, 3, 3),
-          lines: { K: { color: C.k, title: '%K', lastValueVisible: true }, D: { color: C.d, title: '%D', lastValueVisible: true } }, levels: [80, 20], fixed: [0, 100] },
-  ichi: { calc: (a, cs) => ichimoku(cs),
+  rsi:  { calc: a => ({ r: rsi(a, pv('rsi', 'n')) }),
+          lines: { r: { color: C.rsi, title: 'RSI', lastValueVisible: true } }, levels: () => lv2('rsi'), fixed: [0, 100] },
+  srsi: { calc: a => stochRsi(a, pv('srsi', 'r'), pv('srsi', 's'), pv('srsi', 'k'), pv('srsi', 'd')),
+          lines: { K: { color: C.k, title: '%K', lastValueVisible: true }, D: { color: C.d, title: '%D', lastValueVisible: true } }, levels: () => lv2('srsi'), fixed: [0, 100] },
+  srsi2: { calc: a => stochRsi(a, pv('srsi2', 'r'), pv('srsi2', 's'), pv('srsi2', 'k'), pv('srsi2', 'd')),
+          lines: { K: { color: '#4dd4ac', title: '%K②', lastValueVisible: true }, D: { color: '#ffc93c', title: '%D②', lastValueVisible: true } }, levels: () => lv2('srsi2'), fixed: [0, 100] },
+  srsi3: { calc: a => stochRsi(a, pv('srsi3', 'r'), pv('srsi3', 's'), pv('srsi3', 'k'), pv('srsi3', 'd')),
+          lines: { K: { color: '#c77dff', title: '%K③', lastValueVisible: true }, D: { color: '#ff7eb6', title: '%D③', lastValueVisible: true } }, levels: () => lv2('srsi3'), fixed: [0, 100] },
+  ichi: { calc: (a, cs) => ichimoku(cs, pv('ichi', 'c'), pv('ichi', 'b'), pv('ichi', 's'), pv('ichi', 'd')),
           lines: { conv: { color: '#3dd6ff' }, base: { color: '#f0454f' }, spanA: { color: 'rgba(46,204,113,.8)' }, spanB: { color: 'rgba(255,138,61,.8)' }, lag: { color: 'rgba(199,125,255,.7)' } },
           leg: [['conv', '전환'], ['base', '기준'], ['spanA', '선행1'], ['spanB', '선행2']] },
   csr:  { calc: (a, cs) => cloudSR(cs),
           lines: { eFast: { color: 'rgba(255,255,255,.95)', lineWidth: 2 }, eSlow: { color: 'rgba(255,255,255,.55)' }, eBig: { color: 'rgba(255,201,60,.75)', lineWidth: 2 },
                    res: { color: 'rgba(240,69,79,.85)', steps: true, breaks: true }, sup: { color: 'rgba(38,198,178,.85)', steps: true, breaks: true },
                    stp: { color: 'rgba(255,138,61,.9)', breaks: true, lineStyle: 2 }, tgt: { color: 'rgba(61,214,255,.9)', breaks: true, lineStyle: 2 } } },
-  psar: { calc: (a, cs) => ({ s: psar(cs) }), lines: { s: { color: '#e8ebf0', dots: true } }, leg: [['s', 'SAR']] },
+  psar: { calc: (a, cs) => ({ s: psar(cs, pv('psar', 'st'), pv('psar', 'mx')) }), lines: { s: { color: '#e8ebf0', dots: true } }, leg: [['s', 'SAR']] },
   vwap: { calc: (a, cs) => ({ v: vwap(cs) }), lines: { v: { color: '#ff7eb6', lineWidth: 2 } }, leg: [['v', 'VWAP']] },
-  stoch: { calc: (a, cs) => stoch(cs),
-          lines: { K: { color: C.k, title: '%K', lastValueVisible: true }, D: { color: C.d, title: '%D', lastValueVisible: true } }, levels: [80, 20], fixed: [0, 100] },
-  dmi:  { calc: (a, cs) => dmi(cs),
-          lines: { pdi: { color: '#f0454f', title: '+DI', lastValueVisible: true }, mdi: { color: '#3d7fff', title: '-DI', lastValueVisible: true }, adx: { color: '#ffc93c', title: 'ADX', lastValueVisible: true } }, levels: [25] },
-  cci:  { calc: (a, cs) => ({ v: cci(cs) }), lines: { v: { color: '#3dd6ff', title: 'CCI', lastValueVisible: true } }, levels: [100, -100] },
-  willr: { calc: (a, cs) => ({ v: willR(cs) }), lines: { v: { color: '#c77dff', title: '%R', lastValueVisible: true } }, levels: [-20, -80], fixed: [-100, 0] },
-  mfi:  { calc: (a, cs) => ({ v: mfi(cs) }), lines: { v: { color: '#4dd4ac', title: 'MFI', lastValueVisible: true } }, levels: [80, 20], fixed: [0, 100] },
-  atr:  { calc: (a, cs) => ({ v: atr(cs) }), lines: { v: { color: '#ff8a3d', title: 'ATR', lastValueVisible: true } }, fmt: v => fmt(v, pdec(state.market, v)) },
+  stoch: { calc: (a, cs) => stoch(cs, pv('stoch', 'n'), pv('stoch', 'k'), pv('stoch', 'd')),
+          lines: { K: { color: C.k, title: '%K', lastValueVisible: true }, D: { color: C.d, title: '%D', lastValueVisible: true } }, levels: () => lv2('stoch'), fixed: [0, 100] },
+  dmi:  { calc: (a, cs) => dmi(cs, pv('dmi', 'n')),
+          lines: { pdi: { color: '#f0454f', title: '+DI', lastValueVisible: true }, mdi: { color: '#3d7fff', title: '-DI', lastValueVisible: true }, adx: { color: '#ffc93c', title: 'ADX', lastValueVisible: true } }, levels: () => [pv('dmi', 'lv')] },
+  cci:  { calc: (a, cs) => ({ v: cci(cs, pv('cci', 'n')) }), lines: { v: { color: '#3dd6ff', title: 'CCI', lastValueVisible: true } }, levels: () => lv2('cci') },
+  willr: { calc: (a, cs) => ({ v: willR(cs, pv('willr', 'n')) }), lines: { v: { color: '#c77dff', title: '%R', lastValueVisible: true } }, levels: () => lv2('willr'), fixed: [-100, 0] },
+  mfi:  { calc: (a, cs) => ({ v: mfi(cs, pv('mfi', 'n')) }), lines: { v: { color: '#4dd4ac', title: 'MFI', lastValueVisible: true } }, levels: () => lv2('mfi'), fixed: [0, 100] },
+  atr:  { calc: (a, cs) => ({ v: atr(cs, pv('atr', 'n')) }), lines: { v: { color: '#ff8a3d', title: 'ATR', lastValueVisible: true } }, fmt: v => fmt(v, pdec(state.market, v)) },
   obv:  { calc: (a, cs) => ({ v: obv(cs) }), lines: { v: { color: '#3dd6ff', title: 'OBV', lastValueVisible: true } }, fmt: compact },
-  macd: { calc: a => macd(a, 12, 26, 9),
+  macd: { calc: a => macd(a, pv('macd', 'f'), pv('macd', 's'), pv('macd', 'g')),
           hist: 'hist',
           lines: { line: { color: C.macd, title: 'MACD', lastValueVisible: true }, signal: { color: C.sig, title: 'Signal', lastValueVisible: true } } },
 };
@@ -1115,13 +1167,14 @@ function buildIndicators() {
     }
     if (sp.levels) {
       const s0 = indSeries.find(x => x.id === d.id).series;
-      sp.levels.forEach(v => s0.createPriceLine({ price: v, color: '#4a5260', lineWidth: 1, lineStyle: 2, axisLabelVisible: false }));
+      (typeof sp.levels === 'function' ? sp.levels() : sp.levels).forEach(v => s0.createPriceLine({ price: v, color: '#4a5260', lineWidth: 1, lineStyle: 2, axisLabelVisible: false }));
     }
   }
   // 위쪽 캔들 창을 크게, 지표 창은 작게
   const panes = chart.panes();
-  panes.forEach((pn, i) => pn.setStretchFactor(i === 0 ? 3 : 1));
+  panes.forEach((pn, i) => pn.setStretchFactor(paneFactor(paneIdOf(i))));
   if (state.candles.length) drawAll();
+  setTimeout(placeGrips, 0);
 }
 
 function indData() {
@@ -1208,8 +1261,8 @@ function legend(c = state.candles[state.candles.length - 1]) {
   const r = (c.close - c.open) / c.open;
   const parts = [];
   let csrRow = '';
-  if (D.ma) parts.push(...[['m7', 'MA7', C.ma[0]], ['m25', 'MA25', C.ma[1]], ['m99', 'MA99', C.ma[2]]].map(([k, n, col]) => v('ma', k) == null ? '' : `<i style="color:${col}">${n} ${fmt(v('ma', k), d)}</i>`));
-  if (D.ema) parts.push(...[['e20', 'EMA20', C.ema[0]], ['e60', 'EMA60', C.ema[1]]].map(([k, n, col]) => v('ema', k) == null ? '' : `<i style="color:${col}">${n} ${fmt(v('ema', k), d)}</i>`));
+  if (D.ma) parts.push(...[['m7', 'MA' + pv('ma', 'a'), C.ma[0]], ['m25', 'MA' + pv('ma', 'b'), C.ma[1]], ['m99', 'MA' + pv('ma', 'c'), C.ma[2]]].map(([k, n, col]) => v('ma', k) == null ? '' : `<i style="color:${col}">${n} ${fmt(v('ma', k), d)}</i>`));
+  if (D.ema) parts.push(...[['e20', 'EMA' + pv('ema', 'a'), C.ema[0]], ['e60', 'EMA' + pv('ema', 'b'), C.ema[1]]].map(([k, n, col]) => v('ema', k) == null ? '' : `<i style="color:${col}">${n} ${fmt(v('ema', k), d)}</i>`));
   for (const id of ['ichi', 'psar', 'vwap']) {
     if (!D[id]) continue;
     const sp = SPEC[id];
@@ -1243,14 +1296,36 @@ function renderIndList() {
   const head = t => `<li class="indhead">${t}</li>`;
   $('indList').innerHTML = head('캔들 위에 겹쳐 그리기') + IND.map((d, i) => (d.pane === 'sub' && IND[i - 1]?.pane !== 'sub' ? head('아래 창에 따로 그리기') : '') + `
     <li><label class="tog">
-      <span><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></span>
+      <span><b>${esc(d.name)}</b><small data-desc="${d.id}">${esc(descOf(d))}</small></span>
       <input type="checkbox" id="ind-${d.id}" data-ind="${d.id}" ${d.on ? 'checked' : ''}>
       <span class="sw" aria-hidden="true"></span>
     </label></li>` + (d.id === 'csr' && d.on ? `<li class="indsub">${CSR_OPTS.map(([k, name, desc]) => `
-      <label><input type="checkbox" data-csr="${k}" ${csrOpt(k) ? 'checked' : ''}><span><b>${name}</b><small>${desc}</small></span></label>`).join('')}</li>` : '')).join('');
+      <label><input type="checkbox" data-csr="${k}" ${csrOpt(k) ? 'checked' : ''}><span><b>${name}</b><small>${desc}</small></span></label>`).join('')}</li>` : '')
+    + (d.on && IP[d.id] ? `<li class="indsub prm">${IP[d.id].map(([k, name, , mn, mx, st]) => `
+      <label class="prmf"><span>${name}</span><input type="number" inputmode="decimal" data-prm="${d.id}" data-k="${k}" value="${pv(d.id, k)}" min="${mn}" max="${mx}" step="${st}"></label>`).join('')}
+      <button type="button" class="prmreset" data-reset="${d.id}">기본값</button></li>` : '')).join('');
 }
 $('indBtn').addEventListener('click', () => { renderIndList(); $('indDlg').showModal(); });
+// 수치 입력: 숫자를 바꾸면(확인·다른 곳 누르기) 바로 차트에 반영
+function prmApply(id) {
+  const el = $('indList').querySelector(`[data-desc="${id}"]`);
+  if (el) el.textContent = descOf(IND.find(d => d.id === id));
+  buildIndicators();
+}
+$('indList').addEventListener('click', e => {
+  const b = e.target.closest('[data-reset]');
+  if (!b) return;
+  delete PRM[b.dataset.reset]; store.set('indPrm', JSON.stringify(PRM));
+  renderIndList(); prmApply(b.dataset.reset); mRebuildAll();
+});
+$('indList').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.prm) e.target.blur(); });
 $('indList').addEventListener('change', e => {
+  if (e.target.dataset.prm) {
+    const { prm: id, k } = e.target.dataset;
+    if (e.target.value === '' || !isFinite(+e.target.value)) { e.target.value = pv(id, k); return; }
+    e.target.value = setPv(id, k, e.target.value);
+    prmApply(id); return;
+  }
   if (e.target.dataset.csr) { setCsrOpt(e.target.dataset.csr, e.target.checked); buildIndicators(); dcvDirty(); return; }
   const id = e.target.dataset.ind;
   if (!id) return;
@@ -1258,8 +1333,73 @@ $('indList').addEventListener('change', e => {
   saveInd();
   buildIndicators();
   if (id === 'csr') { renderIndList(); dcvDirty(); if (e.target.checked) ensureHistory(); }
+  else if (IP[id]) renderIndList();
 });
 
+
+// ---------- 보조지표 창 높이: 경계를 끌어서 조절, 지표별로 저장 ----------
+let PANEH = {};
+try { PANEH = JSON.parse(store.get('paneH', '{}')) || {}; } catch { PANEH = {}; }
+const paneFactor = id => PANEH[id] || (id === 'main' ? 3 : 1);
+function paneIdOf(i) {
+  if (i === 0) return 'main';
+  const x = indSeries.find(s => { try { return s.series.getPane().paneIndex() === i; } catch { return false; } });
+  return x ? x.id : 'p' + i;
+}
+chart.applyOptions({ layout: { panes: { enableResize: false } } });
+const gripBox = $('chart').parentElement;
+function placeGrips() {
+  gripBox.querySelectorAll('.pgrip').forEach(g => g.remove());
+  const panes = chart.panes();
+  let y = $('chart').offsetTop;
+  for (let i = 0; i < panes.length - 1; i++) {
+    y += panes[i].getHeight() + (i ? 1 : 0);
+    const g = document.createElement('div');
+    g.className = 'pgrip'; g.dataset.i = i; g.style.top = (y - 11) + 'px';
+    g.style.left = $('chart').offsetLeft + 'px'; g.style.width = ($('chart').clientWidth - (chart.priceScale('right').width() || 0)) + 'px';
+    g.title = '끌어서 창 높이 조절';
+    g.innerHTML = '<i></i>';
+    gripBox.appendChild(g);
+  }
+}
+new ResizeObserver(() => placeGrips()).observe($('chart'));
+// 차트가 창 높이를 늦게 정하는 경우가 있어서, 높이가 바뀌면 손잡이 위치를 다시 맞춤
+let gripSig = '';
+setInterval(() => {
+  if ($('vChart').hidden || gripBox.querySelector('.pgrip.on')) return;
+  const s = chart.panes().map(p => p.getHeight()).join('/') + '|' + $('chart').clientWidth;
+  if (s !== gripSig) { gripSig = s; placeGrips(); }
+}, 400);
+gripBox.addEventListener('pointerdown', e => {
+  const g = e.target.closest('.pgrip');
+  if (!g) return;
+  e.preventDefault(); e.stopPropagation();
+  const i = +g.dataset.i, panes = chart.panes();
+  const hs = panes.map(p => p.getHeight()), y0 = e.clientY, a0 = hs[i], b0 = hs[i + 1];
+  g.setPointerCapture(e.pointerId); g.classList.add('on');
+  const move = ev => {
+    const dy = Math.max(30 - a0, Math.min(b0 - 30, ev.clientY - y0)); // 창이 30px보다 작아지지 않게
+    hs[i] = a0 + dy; hs[i + 1] = b0 - dy;
+    panes.forEach((p, k) => p.setStretchFactor(hs[k]));
+    g.style.top = (parseFloat(g.style.top) + (a0 + dy - (g._last ?? a0))) + 'px'; g._last = a0 + dy;
+  };
+  const up = () => {
+    g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
+    // 메인 창을 3으로 두고 비율로 저장
+    const base = hs[0] / 3;
+    hs.forEach((h, k) => { PANEH[paneIdOf(k)] = +(h / base).toFixed(3); });
+    store.set('paneH', JSON.stringify(PANEH));
+    placeGrips();
+  };
+  g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+});
+// 두 번 누르면 기본 높이로
+gripBox.addEventListener('dblclick', e => {
+  if (!e.target.closest('.pgrip')) return;
+  PANEH = {}; store.set('paneH', '{}');
+  chart.panes().forEach((pn, i) => pn.setStretchFactor(paneFactor(paneIdOf(i))));
+  setTimeout(placeGrips, 0);
+});
 // ---------- 캔들 ----------
 // 한 번 본 차트는 기기에 저장해 두고, 다시 열 때 먼저 보여 준 뒤 최신 봉으로 바꿈
 const CC_MAX = 24, CC_KEEP = 400;
@@ -2307,6 +2447,7 @@ $('mInd').addEventListener('click', () => { renderIndList(); $('indDlg').showMod
 // 지표를 켜고 끄면 여러 차트에도 반영
 $('indList').addEventListener('change', () => { for (const o of M.charts.values()) { mBuild(o); if (o.cs.length) mDraw(o); } });
 
+function mRebuildAll() { for (const o of M.charts.values()) { mBuild(o); if (o.cs.length) mDraw(o); } }
 // ---------- 작도: 추세선, 수평선, 피보나치 되돌림, 박스 ----------
 // 종목마다 기기에 저장(간격을 바꿔도 같은 시각·가격에 그대로 보임). 점은 {t: 차트 시각, p: 가격}
 var DRAW = { tool: null, pts: [], items: [], sel: -1, code: null, cur: null, downAt: null };
@@ -2952,7 +3093,7 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 26';
+$('ver').textContent = '버전 28';
 // 테스트용: 화면 상태 읽기
 window.SUBRO_DEBUG = { state, chart, M };
 }
