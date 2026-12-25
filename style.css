@@ -188,3 +188,4 @@ body.on-chart .chartwrap{padding-bottom:env(safe-area-inset-bottom)}
 .pmsg.ok{color:#2ecc71}
 .pmsg.bad{color:var(--up)}
 .hint2{margin:0;font-size:12px;color:#6b7384}
+.setlink{display:block;padding:12px 14px;border-radius:10px;background:color-mix(in srgb,var(--acc) 14%,var(--panel));border:1px solid color-mix(in srgb,var(--acc) 45%,transparent);color:var(--acc);font-weight:700;text-decoration:none}

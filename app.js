@@ -1336,8 +1336,11 @@ $('install').addEventListener('click', async () => {
   $('install').hidden = true;
 });
 // 브라우저로 열었을 때만 설치 안내 띠를 보여 줌
-$('installBar').hidden = standalone || store.get('installBarOff', '') === '1';
-$('installBarClose').addEventListener('click', () => { store.set('installBarOff', '1'); $('installBar').hidden = true; });
+// 닫으면 3일 동안 숨겼다가 다시 보여 줌(설정 창에서는 언제든 설치 가능)
+const barOff = +store.get('installBarOff', '0') || 0;
+$('installBar').hidden = standalone || Date.now() - barOff < 3 * 86400e3;
+$('installBarClose').addEventListener('click', () => { store.set('installBarOff', String(Date.now())); $('installBar').hidden = true; });
+$('setInstall').hidden = standalone;
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
