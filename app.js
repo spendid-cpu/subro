@@ -3,7 +3,7 @@
 {
 const UPBIT = 'https://api.upbit.com/v1';
 // Cloudflare 중계 서버 주소(설정 창에서 바꿀 수 있음). 비워 두면 업비트에 직접 요청
-const DEFAULT_PROXY = '';
+const DEFAULT_PROXY = 'https://delicate-queen-743a.spendid.workers.dev';
 const UPBIT_WS = 'wss://api.upbit.com/websocket/v1';
 const BINANCE = 'https://fapi.binance.com/fapi/v1';
 const BINANCE_WS = 'wss://fstream.binance.com/stream?streams=';
