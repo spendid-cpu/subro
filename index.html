@@ -17,16 +17,29 @@
 <section id="vWatch" class="view" aria-label="관심종목">
   <header class="bar">
     <h1><span class="brand">SUBRO</span>관심종목</h1>
-    <span id="live" class="live">연결 중</span>
     <button id="edit" class="ghost">편집</button>
     <button id="add" class="ghost icon" aria-label="종목 추가">
       <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" fill="none"/></svg>
     </button>
   </header>
+  <div id="installBar" class="installbar" hidden>
+    <a href="download/">SUBRO를 앱으로 설치하기<span aria-hidden="true"> →</span></a>
+    <button id="installBarClose" class="ghost icon" aria-label="설치 안내 닫기">✕</button>
+  </div>
+  <div class="frow">
+    <div id="folders" class="folders" role="tablist" aria-label="관심종목 폴더"></div>
+    <button id="renameF" class="ghost icon" aria-label="폴더 이름 바꾸기">
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
   <div class="wlhead"><span>종목</span><span>현재가 · 전일 대비</span></div>
+  <p id="gestureTip" class="tip" hidden>
+    <span>길게 눌러 끌면 순서가 바뀌고, 왼쪽으로 밀면 삭제할 수 있어요.</span>
+    <button id="tipClose" class="ghost" aria-label="안내 닫기">알겠어요</button>
+  </p>
   <ul id="wl" class="wl"></ul>
   <div id="empty" class="empty" hidden>
-    <p>관심종목이 비어 있어요.</p>
+    <p>'<span id="emptyName"></span>' 폴더가 비어 있어요.</p>
     <button id="add2" class="solid">종목 추가</button>
   </div>
 </section>
@@ -69,9 +82,11 @@
     <div id="chart" class="chart"></div>
     <div id="legend" class="legend"></div>
     <div id="msg" class="msg" hidden></div>
+    <div id="toast" class="toast" hidden role="status"></div>
   </main>
 </section>
 
+<div id="status" class="status" aria-live="polite" aria-label="실시간 연결 상태"></div>
 <nav class="tabs" aria-label="화면">
   <a href="#watch" id="tabWatch">
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-7-4-7 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
@@ -97,7 +112,7 @@
     <button data-ex="upbit" aria-pressed="true">업비트 원화</button>
     <button data-ex="binance" aria-pressed="false">바이낸스 USDT 선물</button>
   </div>
-  <p class="hint">별을 누르면 관심종목에 추가·삭제돼요. 이름을 누르면 차트가 열려요.</p>
+  <p id="hint" class="hint"></p>
   <ul id="list" class="list"></ul>
 </dialog>
 
@@ -107,6 +122,18 @@
     <button class="close" aria-label="닫기">닫기</button>
   </form>
   <ul id="indList" class="indlist"></ul>
+</dialog>
+
+<dialog id="askDlg" class="dlg ask" aria-labelledby="askTitle">
+  <form method="dialog" class="askbody">
+    <h2 id="askTitle"></h2>
+    <p id="askText"></p>
+    <input id="askInput" type="text" maxlength="12" autocomplete="off" aria-label="이름" hidden>
+    <div class="askbtns">
+      <button id="askCancel" class="ghost">취소</button>
+      <button id="askOk" class="solid">확인</button>
+    </div>
+  </form>
 </dialog>
 
 <script src="vendor/lightweight-charts.standalone.production.js"></script>

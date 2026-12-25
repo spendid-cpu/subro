@@ -3,6 +3,7 @@
   "short_name": "SUBRO",
   "description": "업비트 원화·바이낸스 USDT 선물 관심종목, 실시간 코인 차트와 보조지표",
   "lang": "ko",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

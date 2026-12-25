@@ -6,6 +6,8 @@ const UPBIT_WS = 'wss://api.upbit.com/websocket/v1';
 const BINANCE = 'https://fapi.binance.com/fapi/v1';
 const BINANCE_WS = 'wss://fstream.binance.com/stream?streams=';
 const KST = 9 * 3600;
+// 업비트는 브라우저에서 보낸 REST 요청(Origin 헤더 포함)을 모두 합쳐 약 10초에 1번만 받아 줌
+const UPBIT_GAP = 10500;
 
 // id는 바이낸스 interval 이름과 같음
 const TF = [
@@ -17,21 +19,44 @@ const TF = [
   { id: '1d',  label: '일',    upbit: 'days',        sec: 86400 },
 ];
 const UP = '#f0454f', DOWN = '#3d7fff';
-const DEFAULT_FAVS = ['KRW-BTC', 'KRW-ETH', 'KRW-XRP', 'BN:BTCUSDT', 'BN:ETHUSDT', 'BN:SOLUSDT'];
 const CODE_RE = /^(KRW-[A-Z0-9]+|BN:[A-Z0-9]+)$/;
+const MAX_FOLDERS = 5;
+const FOLDER_COLORS = ['#f0454f', '#2ecc71', '#ffc93c', '#3dd6ff', '#ff7eb6'];
+// 처음 쓰는 사람에게 미리 채워 두는 추천 폴더
+const DEFAULT_FOLDERS = [
+  { name: '주력', items: ['KRW-BTC', 'KRW-ETH', 'KRW-XRP', 'BN:BTCUSDT', 'BN:ETHUSDT', 'BN:SOLUSDT'] },
+  { name: '업비트', items: ['KRW-BTC', 'KRW-ETH', 'KRW-XRP', 'KRW-SOL', 'KRW-DOGE'] },
+  { name: '선물', items: ['BN:BTCUSDT', 'BN:ETHUSDT', 'BN:SOLUSDT', 'BN:XRPUSDT', 'BN:DOGEUSDT'] },
+  { name: '단타', items: [] },
+  { name: '관찰', items: [] },
+];
 
 const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
 };
-function loadFavs() {
+const cleanList = v => (Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && CODE_RE.test(x)))] : []);
+function loadFolders() {
   try {
-    const v = JSON.parse(store.get('favs', 'null'));
-    if (Array.isArray(v)) return v.filter(x => typeof x === 'string' && CODE_RE.test(x));
+    const v = JSON.parse(store.get('folders', 'null'));
+    if (Array.isArray(v) && v.length) {
+      return DEFAULT_FOLDERS.map((d, i) => ({
+        name: typeof v[i]?.name === 'string' && v[i].name.trim() ? v[i].name.trim().slice(0, 12) : d.name,
+        items: v[i] ? cleanList(v[i].items) : [],
+      }));
+    }
   } catch {}
-  return DEFAULT_FAVS.slice();
+  // 예전 버전의 관심종목 하나짜리 목록이 있으면 첫 폴더로 옮김
+  const fs = DEFAULT_FOLDERS.map(d => ({ name: d.name, items: d.items.slice() }));
+  try {
+    const old = JSON.parse(store.get('favs', 'null'));
+    if (Array.isArray(old)) fs[0].items = cleanList(old);
+  } catch {}
+  return fs;
 }
 async function getJSON(url) {
   const res = await fetch(url, { headers: { accept: 'application/json' } });
@@ -39,10 +64,39 @@ async function getJSON(url) {
   return res.json();
 }
 
+// 업비트 REST 요청 대기열: 한 번에 하나씩, 10.5초 간격. 새로고침해도 간격을 지키려고 마지막 요청 시각을 저장.
+let upLast = +store.get('upLast', '0') || 0;
+let upChain = Promise.resolve();
+class Stale extends Error {}
+function upbitFetch(url, { stale = () => false, onWait = () => {} } = {}) {
+  const run = async () => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (stale()) throw new Stale();
+      const wait = upLast + UPBIT_GAP - Date.now();
+      if (wait > 0) {
+        onWait(Date.now() + wait);
+        await sleep(wait);
+        if (stale()) throw new Stale();
+      }
+      upLast = Date.now();
+      store.set('upLast', String(upLast));
+      const res = await fetch(url, { headers: { accept: 'application/json' } });
+      if (res.status === 429) continue; // 한도에 걸리면 다음 차례에 다시
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }
+    throw new Error('rate limited');
+  };
+  const p = upChain.then(run, run);
+  upChain = p.catch(() => {});
+  return p;
+}
+
 const state = {
   market: CODE_RE.test(store.get('market', '')) ? store.get('market', '') : 'KRW-BTC',
   tf: TF.find(t => t.id === store.get('tf', '15m')) || TF[2],
-  favs: loadFavs(),
+  folders: loadFolders(),
+  fi: Math.min(MAX_FOLDERS - 1, Math.max(0, +store.get('folder', '0') || 0)),
   editing: false,
   searchEx: 'upbit',
   candles: [],          // 오래된 것 → 최신 순. time은 차트용(한국 시간으로 민 값)
@@ -52,7 +106,10 @@ const state = {
   noMore: false,
   seq: 0,               // 종목·간격을 바꿀 때마다 늘려 늦게 온 응답을 버림
 };
-const saveFavs = () => store.set('favs', JSON.stringify(state.favs));
+const folder = () => state.folders[state.fi];
+const favs = () => folder().items;
+const allFavs = () => [...new Set(state.folders.flatMap(f => f.items))];
+const saveFolders = () => store.set('folders', JSON.stringify(state.folders));
 
 // 차트 시간축: 분·시간 봉은 한국 시간으로 보이도록 9시간 밀어 둠. 일봉은 UTC 0시(=한국 9시) 기준 그대로.
 const shift = () => (state.tf.sec >= 86400 ? 0 : KST);
@@ -63,32 +120,27 @@ const bucket = tsSec => Math.floor((tsSec + shift()) / state.tf.sec) * state.tf.
 const exOf = code => (code.startsWith('BN:') ? 'binance' : 'upbit');
 const EX = {
   upbit: {
-    label: '업비트 원화',
+    label: '업비트',
+    // 종목 이름은 앱에 들어 있는 목록을 씀(업비트 REST 한도를 아끼려고)
     async markets() {
-      const all = await getJSON(`${UPBIT}/market/all?isDetails=false`);
-      return all.filter(m => m.market.startsWith('KRW-')).map(m => {
-        const base = m.market.slice(4);
-        return { code: m.market, ex: 'upbit', name: m.korean_name, en: m.english_name, base, label: base, quote: 'KRW', prec: null };
+      const d = await getJSON('data/upbit-markets.json');
+      return d.markets.map(([code, name, en]) => {
+        const base = code.slice(4);
+        return { code, ex: 'upbit', name, en, base, label: base, quote: 'KRW', prec: null };
       });
     },
-    async tickers(codes) {
-      const out = [];
-      for (let i = 0; i < codes.length; i += 100) {
-        const ts = await getJSON(`${UPBIT}/ticker?markets=${codes.slice(i, i + 100).map(encodeURIComponent).join(',')}`);
-        ts.forEach(t => out.push(EX.upbit.norm(t)));
-      }
-      return out;
-    },
+    // 시세는 REST 대신 웹소켓 스냅샷으로 한 번에 받음
+    tickers: codes => upbitSnapshot(codes),
     norm: t => ({ code: t.code || t.market, price: t.trade_price, change: t.signed_change_price, rate: t.signed_change_rate, high: t.high_price, low: t.low_price, turnover: t.acc_trade_price_24h }),
-    async candles(code, tf, before) {
+    async candles(code, tf, before, opt) {
       let url = `${UPBIT}/candles/${tf.upbit}?market=${encodeURIComponent(code)}&count=200`;
       if (before) url += '&to=' + encodeURIComponent(new Date(before * 1000).toISOString().slice(0, 19) + 'Z');
-      const rows = await getJSON(url);
+      const rows = await upbitFetch(url, opt);
       return rows.map(r => ({ t: Date.parse(r.candle_date_time_utc + 'Z') / 1000, open: r.opening_price, high: r.high_price, low: r.low_price, close: r.trade_price, volume: r.candle_acc_trade_volume })).reverse();
     },
   },
   binance: {
-    label: '바이낸스 USDT 선물',
+    label: '바이낸스',
     async markets() {
       const info = await getJSON(`${BINANCE}/exchangeInfo`);
       return info.symbols
@@ -115,6 +167,31 @@ const EX = {
     },
   },
 };
+
+// 업비트 웹소켓에서 현재 시세를 한 번만 받아 오는 짧은 연결(검색 목록용)
+function upbitSnapshot(codes) {
+  return new Promise(resolve => {
+    const got = new Map();
+    let ws;
+    const done = () => { try { ws && ws.close(); } catch {} resolve([...got.values()]); };
+    const timer = setTimeout(done, 4000);
+    try { ws = new WebSocket(UPBIT_WS); } catch { clearTimeout(timer); resolve([]); return; }
+    ws.binaryType = 'blob';
+    ws.onopen = () => ws.send(JSON.stringify([
+      { ticket: 'subro-snap-' + Math.random().toString(36).slice(2) },
+      { type: 'ticker', codes, is_only_snapshot: true },
+    ]));
+    ws.onmessage = async e => {
+      try {
+        const m = JSON.parse(typeof e.data === 'string' ? e.data : await e.data.text());
+        if (m.type !== 'ticker') return;
+        got.set(m.code, EX.upbit.norm(m));
+        if (got.size >= codes.length) { clearTimeout(timer); done(); }
+      } catch {}
+    };
+    ws.onerror = () => { clearTimeout(timer); done(); };
+  });
+}
 
 // ---------- 종목 표시 ----------
 const mk = code => state.markets[code];
@@ -162,6 +239,30 @@ function avatar(code) {
 }
 const exBadge = code => (exOf(code) === 'binance' ? '<span class="exb bn">선물</span>' : '');
 
+// ---------- 확인·입력 창 ----------
+// confirm()·prompt() 대신 쓰는 창. 결과를 Promise로 돌려줌
+function ask({ title, text = '', ok = '확인', danger = false, input = null }) {
+  return new Promise(resolve => {
+    const d = $('askDlg');
+    $('askTitle').textContent = title;
+    $('askText').textContent = text;
+    $('askText').hidden = !text;
+    const inp = $('askInput');
+    inp.hidden = input == null;
+    if (input != null) { inp.value = input; }
+    const okb = $('askOk');
+    okb.textContent = ok;
+    okb.classList.toggle('danger', danger);
+    const finish = v => { d.close(); resolve(v); };
+    okb.onclick = e => { e.preventDefault(); finish(input != null ? inp.value : true); };
+    $('askCancel').onclick = e => { e.preventDefault(); finish(null); };
+    d.oncancel = e => { e.preventDefault(); finish(null); };
+    d.showModal();
+    (input != null ? inp : $('askCancel')).focus();
+    if (input != null) inp.select();
+  });
+}
+
 // ---------- 화면 전환 ----------
 function route() {
   const chart = location.hash === '#chart';
@@ -184,6 +285,53 @@ function showRecent() {
 window.addEventListener('hashchange', route);
 $('back').addEventListener('click', () => { location.hash = 'watch'; });
 
+// ---------- 폴더 ----------
+function renderFolders() {
+  $('folders').innerHTML = state.folders.map((f, i) => `
+    <button role="tab" data-fi="${i}" aria-selected="${i === state.fi}" style="--fc:${FOLDER_COLORS[i]}">
+      <span class="flag" aria-hidden="true"></span>${esc(f.name)}<small>${f.items.length}</small>
+    </button>`).join('');
+  $('renameF').setAttribute('aria-label', `'${folder().name}' 폴더 이름 바꾸기`);
+}
+function selectFolder(i) {
+  if (i === state.fi) return;
+  state.fi = i;
+  store.set('folder', String(i));
+  state.editing = false;
+  renderFolders();
+  renderWatch();
+  renderStar();
+  resubscribe();
+  loadTickers(favs());
+}
+async function renameFolder(i = state.fi) {
+  const v = await ask({ title: '폴더 이름 바꾸기', input: state.folders[i].name, ok: '저장' });
+  if (v == null) return;
+  const name = v.trim().slice(0, 12);
+  if (!name) return;
+  state.folders[i].name = name;
+  saveFolders();
+  renderWatch();
+  renderStar();
+}
+$('folders').addEventListener('click', e => {
+  const b = e.target.closest('button[data-fi]');
+  if (!b || pressFired) return;
+  selectFolder(+b.dataset.fi);
+});
+// 폴더 탭을 길게 누르면 이름 바꾸기
+let pressTimer = null, pressFired = false;
+$('folders').addEventListener('pointerdown', e => {
+  const b = e.target.closest('button[data-fi]');
+  if (!b) return;
+  pressFired = false;
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => { pressFired = true; navigator.vibrate?.(15); renameFolder(+b.dataset.fi); }, 550);
+});
+for (const t of ['pointerup', 'pointerleave', 'pointercancel']) $('folders').addEventListener(t, () => clearTimeout(pressTimer));
+$('folders').addEventListener('contextmenu', e => e.preventDefault());
+$('renameF').addEventListener('click', () => renameFolder());
+
 // ---------- 관심종목 ----------
 function priceCell(code) {
   const t = state.tickers[code];
@@ -200,32 +348,39 @@ function nameCell(code) {
 }
 
 function renderWatch() {
-  const n = state.favs.length;
+  const list = favs(), n = list.length;
   $('empty').hidden = n > 0;
+  $('emptyName').textContent = folder().name;
   $('edit').textContent = state.editing ? '완료' : '편집';
   $('edit').hidden = n === 0;
-  $('wl').innerHTML = state.favs.map((code, i) => {
+  $('wl').classList.toggle('editing', state.editing);
+  $('gestureTip').hidden = n === 0 || state.editing || store.get('tipSeen', '') === '1';
+  $('wl').innerHTML = list.map((code, i) => {
     const right = state.editing
       ? `<div class="ctl">
-           <button data-act="up" data-code="${esc(code)}" aria-label="위로" ${i === 0 ? 'disabled' : ''}>▲</button>
-           <button data-act="down" data-code="${esc(code)}" aria-label="아래로" ${i === n - 1 ? 'disabled' : ''}>▼</button>
+           <button data-act="up" data-code="${esc(code)}" aria-label="${esc(labelOf(code))} 위로" ${i === 0 ? 'disabled' : ''}>▲</button>
+           <button data-act="down" data-code="${esc(code)}" aria-label="${esc(labelOf(code))} 아래로" ${i === n - 1 ? 'disabled' : ''}>▼</button>
            <button data-act="del" data-code="${esc(code)}" class="del" aria-label="${esc(labelOf(code))} 삭제">✕</button>
          </div>`
       : '';
     return `<li data-code="${esc(code)}">
-      <button class="row" data-act="open" data-code="${esc(code)}">
-        ${avatar(code)}
-        ${nameCell(code)}
-        ${state.editing ? '' : priceCell(code)}
-      </button>${right}
+      <button class="swdel" data-act="del" data-code="${esc(code)}" tabindex="-1" aria-hidden="true">삭제</button>
+      <div class="slide">
+        <button class="row" data-act="open" data-code="${esc(code)}">
+          ${avatar(code)}
+          ${nameCell(code)}
+          ${state.editing ? '' : priceCell(code)}
+        </button>${right}
+      </div>
     </li>`;
   }).join('');
+  renderFolders();
 }
 
 // 시세가 들어온 줄만 바꿔 깜빡임을 줄임
 function updateRow(code, prev) {
   const li = $('wl').querySelector(`li[data-code="${CSS.escape(code)}"]`);
-  if (!li || state.editing) return;
+  if (!li || state.editing || li.classList.contains('dragging')) return;
   const old = li.querySelector('.px');
   if (!old) return;
   old.outerHTML = priceCell(code);
@@ -238,49 +393,191 @@ function updateRow(code, prev) {
   }
 }
 
+async function removeFav(code) {
+  const ok = await ask({ title: '관심종목에서 뺄까요?', text: `${labelOf(code)}을(를) '${folder().name}' 폴더에서 뺍니다.`, ok: '삭제', danger: true });
+  if (!ok) { closeSwipe(); return; }
+  openLi = null;
+  const i = favs().indexOf(code);
+  if (i >= 0) favs().splice(i, 1);
+  saveFolders();
+  renderWatch();
+  renderStar();
+  resubscribe();
+}
+
 $('wl').addEventListener('click', e => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
+  if (G.suppress) { G.suppress = false; return; } // 밀거나 끌고 난 뒤 생기는 클릭은 무시
   const code = b.dataset.code;
-  const i = state.favs.indexOf(code);
+  const list = favs();
+  const i = list.indexOf(code);
   switch (b.dataset.act) {
     case 'open':
       if (state.editing) return;
+      if (openLi) { closeSwipe(); return; }
       location.hash = 'chart';
       select(code);
       return;
+    case 'del':
+      removeFav(code);
+      return;
     case 'up':
-      if (i > 0) [state.favs[i - 1], state.favs[i]] = [state.favs[i], state.favs[i - 1]];
+      if (i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
       break;
     case 'down':
-      if (i < state.favs.length - 1) [state.favs[i + 1], state.favs[i]] = [state.favs[i], state.favs[i + 1]];
-      break;
-    case 'del':
-      state.favs.splice(i, 1);
-      resubscribe();
+      if (i < list.length - 1) [list[i + 1], list[i]] = [list[i], list[i + 1]];
       break;
   }
-  saveFavs();
+  saveFolders();
   renderWatch();
-  renderStar();
   const again = $('wl').querySelector(`button[data-act="${b.dataset.act}"][data-code="${CSS.escape(code)}"]`);
   if (again && !again.disabled) again.focus();
 });
-$('edit').addEventListener('click', () => { state.editing = !state.editing; renderWatch(); });
+$('edit').addEventListener('click', () => { state.editing = !state.editing; closeSwipe(); renderWatch(); });
+$('tipClose').addEventListener('click', () => { store.set('tipSeen', '1'); $('gestureTip').hidden = true; });
+
+// ---------- 제스처: 왼쪽으로 밀어 삭제, 길게 눌러 끌어서 순서 바꾸기 ----------
+const SWIPE_W = 88;      // 삭제 버튼 너비
+const HOLD_MS = 420;     // 길게 누르기 판정 시간
+const SLOP = 8;          // 이만큼 움직이면 누르기가 아니라 스크롤·밀기로 봄
+const G = { li: null, mode: null, sx: 0, sy: 0, base: 0, timer: null, suppress: false };
+let openLi = null;
+
+const slideOf = li => li.querySelector('.slide');
+function setX(li, x, anim) {
+  const s = slideOf(li);
+  s.style.transition = anim ? 'transform .18s ease' : 'none';
+  s.style.transform = x ? `translateX(${x}px)` : '';
+}
+function closeSwipe() {
+  if (openLi && openLi.isConnected) setX(openLi, 0, true);
+  if (openLi) openLi.classList.remove('open');
+  openLi = null;
+}
+
+function gStart(li, x, y) {
+  if (openLi && openLi !== li) closeSwipe();
+  G.li = li; G.mode = 'press'; G.sx = x; G.sy = y; G.suppress = false;
+  G.base = li === openLi ? -SWIPE_W : 0;
+  clearTimeout(G.timer);
+  G.timer = setTimeout(beginDrag, HOLD_MS);
+}
+function gMove(x, y, ev) {
+  if (!G.li) return;
+  const dx = x - G.sx, dy = y - G.sy;
+  if (G.mode === 'press' && (Math.abs(dx) > SLOP || Math.abs(dy) > SLOP)) {
+    clearTimeout(G.timer);
+    G.mode = !state.editing && Math.abs(dx) > Math.abs(dy) ? 'swipe' : 'scroll';
+  }
+  if (G.mode === 'swipe') {
+    if (ev.cancelable) ev.preventDefault();
+    setX(G.li, Math.max(-SWIPE_W - 24, Math.min(0, G.base + dx)), false);
+  } else if (G.mode === 'drag') {
+    if (ev.cancelable) ev.preventDefault();
+    dragMove(y);
+  }
+}
+function gEnd(cancelled) {
+  clearTimeout(G.timer);
+  const li = G.li;
+  if (!li) return;
+  if (G.mode === 'swipe') {
+    G.suppress = true;
+    const m = slideOf(li).style.transform.match(/-?[\d.]+/);
+    const x = m ? +m[0] : 0;
+    if (!cancelled && x < -SWIPE_W / 2) { setX(li, -SWIPE_W, true); li.classList.add('open'); openLi = li; }
+    else { setX(li, 0, true); li.classList.remove('open'); if (openLi === li) openLi = null; }
+  } else if (G.mode === 'drag') {
+    G.suppress = true;
+    dragEnd();
+  }
+  G.li = null; G.mode = null;
+}
+
+// 끌기: 손가락이 이웃 줄의 가운데를 넘으면 실제로 순서를 바꾸고, 끄는 줄은 손가락을 따라감
+function beginDrag() {
+  if (!G.li || G.mode !== 'press') return;
+  closeSwipe();
+  G.mode = 'drag';
+  navigator.vibrate?.(20);
+  G.li.classList.add('dragging');
+  $('wl').classList.add('sorting');
+  G.dy0 = G.sy;
+}
+function dragMove(y) {
+  const li = G.li, list = $('wl');
+  // 목록 위·아래 끝 근처에서는 자동으로 스크롤
+  const r = list.getBoundingClientRect();
+  if (y < r.top + 40) list.scrollTop -= 8;
+  else if (y > r.bottom - 40) list.scrollTop += 8;
+  li.style.transform = `translateY(${y - G.dy0}px)`;
+  const mid = li.getBoundingClientRect().top + li.offsetHeight / 2;
+  const prev = li.previousElementSibling, next = li.nextElementSibling;
+  if (next && mid > next.getBoundingClientRect().top + next.offsetHeight / 2) {
+    list.insertBefore(next, li);
+    G.dy0 += next.offsetHeight;
+    li.style.transform = `translateY(${y - G.dy0}px)`;
+  } else if (prev && mid < prev.getBoundingClientRect().top + prev.offsetHeight / 2) {
+    list.insertBefore(li, prev);
+    G.dy0 -= prev.offsetHeight;
+    li.style.transform = `translateY(${y - G.dy0}px)`;
+  }
+}
+function dragEnd() {
+  const order = [...$('wl').children].map(li => li.dataset.code);
+  const list = favs();
+  list.splice(0, list.length, ...order);
+  saveFolders();
+  $('wl').classList.remove('sorting');
+  renderWatch();
+}
+
+// 터치: 길게 누른 뒤의 움직임은 preventDefault로 화면 스크롤을 막음
+{
+  const wl = $('wl');
+  wl.addEventListener('touchstart', e => {
+    const li = e.target.closest('li[data-code]');
+    if (!li || e.touches.length > 1 || e.target.closest('.ctl, .swdel')) return;
+    const t = e.touches[0];
+    gStart(li, t.clientX, t.clientY);
+  }, { passive: true });
+  wl.addEventListener('touchmove', e => {
+    const t = e.touches[0];
+    gMove(t.clientX, t.clientY, e);
+  }, { passive: false });
+  wl.addEventListener('touchend', () => gEnd(false));
+  wl.addEventListener('touchcancel', () => gEnd(true));
+  // 마우스
+  wl.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const li = e.target.closest('li[data-code]');
+    if (!li || e.target.closest('.ctl, .swdel')) return;
+    gStart(li, e.clientX, e.clientY);
+    const mv = ev => gMove(ev.clientX, ev.clientY, ev);
+    const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); gEnd(false); };
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', up);
+  });
+  wl.addEventListener('contextmenu', e => { if (e.target.closest('li[data-code]')) e.preventDefault(); });
+}
+document.addEventListener('pointerdown', e => { if (openLi && !openLi.contains(e.target)) closeSwipe(); });
+document.addEventListener('keydown', () => { G.suppress = false; });
 
 function toggleFav(code) {
-  const i = state.favs.indexOf(code);
-  if (i >= 0) state.favs.splice(i, 1); else state.favs.push(code);
-  saveFavs();
+  const list = favs();
+  const i = list.indexOf(code);
+  if (i >= 0) list.splice(i, 1); else list.push(code);
+  saveFolders();
   renderWatch();
   renderStar();
   resubscribe();
   if (i < 0) loadTickers([code]);
 }
 function renderStar() {
-  const on = state.favs.includes(state.market);
+  const on = favs().includes(state.market);
   $('star').setAttribute('aria-pressed', String(on));
-  $('star').setAttribute('aria-label', on ? '관심종목에서 빼기' : '관심종목에 추가');
+  $('star').setAttribute('aria-label', on ? `'${folder().name}' 폴더에서 빼기` : `'${folder().name}' 폴더에 추가`);
 }
 $('star').addEventListener('click', () => toggleFav(state.market));
 
@@ -550,45 +847,114 @@ $('indList').addEventListener('change', e => {
 });
 
 // ---------- 캔들 ----------
+// 한 번 본 차트는 기기에 저장해 두고, 다시 열 때 먼저 보여 준 뒤 최신 봉으로 바꿈
+const CC_MAX = 24, CC_KEEP = 400;
+const ccKey = () => `cc:${state.market}|${state.tf.id}`;
+function ccLoad(key) {
+  try {
+    const v = JSON.parse(store.get(key, 'null'));
+    return Array.isArray(v) ? v.map(([time, open, high, low, close, volume]) => ({ time, open, high, low, close, volume })) : null;
+  } catch { return null; }
+}
+function ccSave(key, cs) {
+  if (!cs.length) return;
+  const rows = cs.slice(-CC_KEEP).map(c => [c.time, c.open, c.high, c.low, c.close, c.volume]);
+  let idx = [];
+  try { idx = JSON.parse(store.get('ccIdx', '[]')); } catch {}
+  idx = [key, ...idx.filter(k => k !== key)];
+  idx.slice(CC_MAX).forEach(k => store.del(k));
+  store.set('ccIdx', JSON.stringify(idx.slice(0, CC_MAX)));
+  store.set(key, JSON.stringify(rows));
+}
+addEventListener('pagehide', () => ccSave(ccKey(), state.candles));
+
 const toChart = c => ({ time: c.t + shift(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume });
-async function fetchCandles(before) {
-  const rows = await EX[exOf(state.market)].candles(state.market, state.tf, before);
+async function fetchCandles(before, opt) {
+  const rows = await EX[exOf(state.market)].candles(state.market, state.tf, before, opt);
   return rows.map(toChart);
 }
+// 업비트 대기열에서 기다리는 동안 남은 초를 보여 줌
+let waitTimer = null;
+function waitNotice(until, hasChart) {
+  clearInterval(waitTimer);
+  const tick = () => {
+    const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+    const text = `업비트 요청 제한 때문에 ${s}초 뒤에 ${hasChart ? '최신 봉으로 바꿔요' : '차트를 불러와요'}`;
+    if (hasChart) showToast(text); else showMsg(text);
+    if (s <= 0) clearInterval(waitTimer);
+  };
+  tick();
+  waitTimer = setInterval(tick, 500);
+}
+function clearWait() { clearInterval(waitTimer); hideToast(); }
+
 async function loadCandles() {
   const my = ++state.seq;
+  const key = ccKey();
   state.noMore = false;
   state.loading = true;
-  showMsg('차트를 불러오는 중…');
-  try {
-    const cs = await fetchCandles();
-    if (my !== state.seq) return;
-    state.candles = cs;
-    if (cs.length) setPriceFormat(cs[cs.length - 1].close);
+  clearWait();
+  // 저장해 둔 봉이 있으면 바로 보여 줌
+  const cached = ccLoad(key);
+  if (cached && cached.length) {
+    state.candles = cached;
+    setPriceFormat(cached[cached.length - 1].close);
     drawAll();
     showRecent();
     hideMsg();
-  } catch {
+  } else {
+    state.candles = [];
+    drawAll();
+    showMsg('차트를 불러오는 중…');
+  }
+  const had = !!(cached && cached.length);
+  try {
+    const fresh = await fetchCandles(undefined, {
+      stale: () => my !== state.seq,
+      onWait: until => { if (my === state.seq) waitNotice(until, had); },
+    });
     if (my !== state.seq) return;
-    showMsg('시세를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.', true);
+    clearWait();
+    // 받은 봉 + (저장본 중 그보다 오래된 봉) + (그사이 실시간으로 생긴 더 새 봉)
+    const first = fresh.length ? fresh[0].time : Infinity;
+    const lastFresh = fresh.length ? fresh[fresh.length - 1].time : -Infinity;
+    const older = state.candles.filter(c => c.time < first);
+    const newer = state.candles.filter(c => c.time > lastFresh);
+    state.candles = older.concat(fresh, newer);
+    if (state.candles.length) setPriceFormat(state.candles[state.candles.length - 1].close);
+    drawAll();
+    showRecent();
+    hideMsg();
+    ccSave(key, state.candles);
+  } catch (e) {
+    if (e instanceof Stale || my !== state.seq) return;
+    clearWait();
+    if (state.candles.length) showToast('최신 봉을 불러오지 못했어요. 저장된 차트를 보여 주고 있어요.', 4000);
+    else showMsg(exOf(state.market) === 'upbit'
+      ? '업비트 시세를 불러오지 못했어요. 업비트는 웹에서 10초에 한 번만 요청을 받아 줘서, 잠시 뒤 다시 시도해 주세요.'
+      : '시세를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.', true);
   } finally {
     if (my === state.seq) state.loading = false;
   }
 }
 async function loadOlder() {
-  if (state.loadingOlder || state.noMore || state.needFit || !state.candles.length || $('vChart').hidden) return;
+  if (state.loadingOlder || state.noMore || state.needFit || state.loading || !state.candles.length || $('vChart').hidden) return;
   state.loadingOlder = true;
   const my = state.seq;
   try {
     const first = state.candles[0];
-    const older = (await fetchCandles(first.time - shift())).filter(c => c.time < first.time);
+    const older = (await fetchCandles(first.time - shift(), {
+      stale: () => my !== state.seq,
+      onWait: until => { if (my === state.seq) waitNotice(until, true); },
+    })).filter(c => c.time < first.time);
     if (my !== state.seq) return;
+    clearWait();
     if (!older.length) { state.noMore = true; return; }
     const range = chart.timeScale().getVisibleLogicalRange();
     state.candles = older.concat(state.candles);
     drawAll();
     if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + older.length, to: range.to + older.length });
-  } catch { /* 다음 스크롤 때 다시 시도 */ }
+  } catch { clearWait(); /* 다음 스크롤 때 다시 시도 */ }
   finally { state.loadingOlder = false; }
 }
 
@@ -641,30 +1007,31 @@ function applyTicker(t) {
   $('lo').textContent = fmtP(code, t.low);
   $('vol').textContent = fmtTurnover(code, t.turnover);
 }
+// 바이낸스만 REST로 받음. 업비트는 실시간 연결이 처음에 보내 주는 현재 시세(스냅샷)를 씀
 async function loadTickers(codes) {
-  codes = [...new Set(codes)];
-  await Promise.all(['upbit', 'binance'].map(async ex => {
-    const mine = codes.filter(c => exOf(c) === ex);
-    if (!mine.length) return;
-    try { (await EX[ex].tickers(mine)).forEach(applyTicker); } catch {}
-  }));
+  const mine = [...new Set(codes)].filter(c => exOf(c) === 'binance');
+  if (!mine.length) return;
+  try { (await EX.binance.tickers(mine)).forEach(applyTicker); } catch {}
 }
 
 // ---------- 실시간(WebSocket) ----------
-// 거래소마다 소켓 하나: 관심종목 전체와 지금 보는 종목의 시세, 지금 보는 종목의 체결(업비트) 또는 봉(바이낸스)
-const watched = ex => [...new Set([...state.favs, state.market])].filter(c => exOf(c) === ex);
+// 거래소마다 소켓 하나: 지금 폴더의 종목과 보고 있는 종목의 시세, 보고 있는 종목의 체결(업비트) 또는 봉(바이낸스)
+const watched = ex => [...new Set([...favs(), state.market])].filter(c => exOf(c) === ex);
 const sockets = {
   upbit: {
     url: () => (watched('upbit').length ? UPBIT_WS : null),
     hello: ws => ws.send(JSON.stringify([
       { ticket: 'subro-' + Math.random().toString(36).slice(2) },
       { type: 'ticker', codes: watched('upbit') },
-      ...(exOf(state.market) === 'upbit' ? [{ type: 'trade', codes: [state.market] }] : []),
+      ...(exOf(state.market) === 'upbit' ? [{ type: 'trade', codes: [state.market], is_only_realtime: true }] : []),
     ])),
-    onMsg(m) {
+    onMsg(m, S) {
+      if (m.timestamp && m.stream_type !== 'SNAPSHOT') lagSample(S, Date.now() - m.timestamp);
       if (m.type === 'ticker') applyTicker(EX.upbit.norm(m));
       else if (m.type === 'trade') onUpbitTrade(m);
     },
+    // 업비트는 조용하면 2분 뒤 연결을 끊으므로 주기적으로 PING
+    ping: ws => ws.send('PING'),
   },
   binance: {
     url() {
@@ -675,40 +1042,60 @@ const sockets = {
       return BINANCE_WS + streams.join('/');
     },
     hello: () => {},
-    onMsg(m) {
+    onMsg(m, S) {
       const d = m.data || m;
+      if (d.E) lagSample(S, Date.now() - d.E);
       if (d.e === '24hrTicker') applyTicker({ code: 'BN:' + d.s, price: +d.c, change: +d.p, rate: +d.P / 100, high: +d.h, low: +d.l, turnover: +d.q });
       else if (d.e === 'kline') onBinanceKline(d.s, d.k);
     },
+    ping: null,
   },
 };
-for (const s of Object.values(sockets)) Object.assign(s, { ws: null, timer: null, tries: 0, open: false });
+for (const s of Object.values(sockets)) Object.assign(s, { ws: null, timer: null, tries: 0, st: 'idle', lag: null, retryAt: 0, pingT: null, last: 0 });
+
+// 지연: 거래소가 메시지에 찍은 시각과 받은 시각의 차이(휴대폰 시계 기준). 튀는 값을 줄이려고 평균을 냄
+function lagSample(S, ms) {
+  S.last = Date.now();
+  if (!(ms > -5000 && ms < 60000)) return;
+  ms = Math.max(0, ms);
+  S.lag = S.lag == null ? ms : S.lag * 0.8 + ms * 0.2;
+}
 
 function connectOne(name) {
   const S = sockets[name];
   clearTimeout(S.timer);
-  if (S.ws) { S.ws.onclose = null; S.ws.close(); S.ws = null; }
-  S.open = false;
+  clearInterval(S.pingT);
+  if (S.ws) { S.ws.onclose = null; S.ws.onerror = null; S.ws.close(); S.ws = null; }
   const url = S.url();
-  if (!url) { setLive(); return; }
+  if (!url) { S.st = 'idle'; renderStatus(); return; }
+  if (!navigator.onLine) { S.st = 'offline'; renderStatus(); return; }
+  S.st = 'connecting'; S.lag = null;
+  renderStatus();
   try { S.ws = new WebSocket(url); } catch { return retryOne(name); }
   S.ws.binaryType = 'blob';
-  S.ws.onopen = () => { S.tries = 0; S.open = true; S.hello(S.ws); setLive(); };
+  S.ws.onopen = () => {
+    S.tries = 0; S.st = 'live'; S.last = Date.now();
+    S.hello(S.ws);
+    if (S.ping) S.pingT = setInterval(() => { try { S.ping(S.ws); } catch {} }, 60000);
+    renderStatus();
+  };
   S.ws.onmessage = async e => {
     let m;
     try { m = JSON.parse(typeof e.data === 'string' ? e.data : await e.data.text()); } catch { return; }
-    S.onMsg(m);
+    S.onMsg(m, S);
   };
   S.ws.onclose = () => retryOne(name);
   S.ws.onerror = () => S.ws && S.ws.close();
-  setLive();
 }
 function retryOne(name) {
   const S = sockets[name];
-  S.open = false;
-  setLive();
+  clearInterval(S.pingT);
   clearTimeout(S.timer);
-  S.timer = setTimeout(() => connectOne(name), Math.min(30000, 1000 * 2 ** S.tries++));
+  if (!navigator.onLine) { S.st = 'offline'; renderStatus(); return; }
+  const wait = Math.min(30000, 1000 * 2 ** S.tries++);
+  S.st = 'retry'; S.retryAt = Date.now() + wait;
+  renderStatus();
+  S.timer = setTimeout(() => connectOne(name), wait);
 }
 // 구독 내용이 바뀐 소켓만 다시 연결
 const sigOf = name => (sockets[name].url() || '') + '|' + watched(name).join(',') + '|' + (exOf(state.market) === name ? state.market : '');
@@ -720,23 +1107,44 @@ function connect(force) {
     connectOne(name);
   }
 }
-// 구독 목록이 바뀌면 잠깐 모았다가 다시 연결
 let subTimer = null;
 function resubscribe() {
   clearTimeout(subTimer);
-  subTimer = setTimeout(connect, 300);
+  subTimer = setTimeout(() => connect(), 300);
 }
-function setLive() {
-  const need = Object.values(sockets).filter(s => s.url());
-  const on = need.length > 0 && need.every(s => s.open);
-  $('live').textContent = on ? '실시간' : need.some(s => s.tries > 0) ? '재연결 중' : '연결 중';
-  $('live').classList.toggle('on', on);
+
+// ---------- 연결 상태 표시 ----------
+const ST_TEXT = { connecting: '연결 중', live: '실시간', retry: '재연결', offline: '오프라인' };
+function renderStatus() {
+  const chips = Object.entries(sockets).filter(([, S]) => S.st !== 'idle').map(([name, S]) => {
+    let detail = ST_TEXT[S.st];
+    if (S.st === 'live') {
+      // 15초 넘게 아무것도 안 오면 조용한 상태로 표시
+      if (Date.now() - S.last > 15000) detail = '대기';
+      else if (S.lag != null) detail += ' ' + (S.lag < 1000 ? (S.lag / 1000).toFixed(2) : (S.lag / 1000).toFixed(1)) + '초';
+    } else if (S.st === 'retry') {
+      detail += ' ' + Math.max(0, Math.ceil((S.retryAt - Date.now()) / 1000)) + '초 뒤';
+    }
+    const title = S.st === 'live' ? '숫자는 거래소 시각과 받은 시각의 차이예요(휴대폰 시계 기준)' : '눌러서 지금 다시 연결';
+    return `<button class="chip st-${S.st}" data-sock="${name}" title="${title}"><i aria-hidden="true"></i>${EX[name].label}<b>${detail}</b></button>`;
+  });
+  const html = navigator.onLine ? chips.join('') : '<span class="chip st-offline"><i aria-hidden="true"></i>인터넷 연결이 끊겼어요</span>';
+  if ($('status').innerHTML !== html) $('status').innerHTML = html;
 }
+setInterval(renderStatus, 1000);
+$('status').addEventListener('click', e => {
+  const b = e.target.closest('button[data-sock]');
+  if (!b) return;
+  const S = sockets[b.dataset.sock];
+  if (S.st !== 'live') { S.tries = 0; connectOne(b.dataset.sock); }
+});
+addEventListener('online', () => { connect(true); loadTickers([...favs(), state.market]); });
+addEventListener('offline', () => { for (const S of Object.values(sockets)) if (S.st !== 'idle') S.st = 'offline'; renderStatus(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
+  if (document.visibilityState !== 'visible') { ccSave(ccKey(), state.candles); return; }
   const dead = Object.values(sockets).some(s => s.url() && (!s.ws || s.ws.readyState > 1));
   if (dead) {
-    loadTickers([...state.favs, state.market]);
+    loadTickers([...favs(), state.market]);
     if (location.hash === '#chart') loadCandles();
     connect(true);
   }
@@ -750,6 +1158,14 @@ function showMsg(text, withRetry) {
   if (withRetry) $('retry').onclick = () => { loadCandles(); loadTickers([state.market]); connect(true); };
 }
 const hideMsg = () => { $('msg').hidden = true; };
+let toastT = null;
+function showToast(text, ms) {
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  clearTimeout(toastT);
+  if (ms) toastT = setTimeout(hideToast, ms);
+}
+function hideToast() { $('toast').hidden = true; }
 
 function renderHeader() {
   const code = state.market;
@@ -762,7 +1178,8 @@ function renderTF() {
 }
 $('tf').addEventListener('click', e => {
   const b = e.target.closest('button[data-tf]');
-  if (!b) return;
+  if (!b || b.dataset.tf === state.tf.id) return;
+  ccSave(ccKey(), state.candles);
   state.tf = TF.find(t => t.id === b.dataset.tf);
   store.set('tf', state.tf.id);
   renderTF();
@@ -772,6 +1189,7 @@ $('tf').addEventListener('click', e => {
 
 function select(code) {
   if (code === state.market && state.candles.length) return;
+  ccSave(ccKey(), state.candles);
   state.market = code;
   store.set('market', code);
   state.candles = [];
@@ -810,6 +1228,7 @@ function renderExTabs() {
 function renderList() {
   const q = $('q').value.trim().toLowerCase();
   const ex = state.searchEx;
+  $('hint').textContent = `별을 누르면 '${folder().name}' 폴더에 추가·삭제돼요. 이름을 누르면 차트가 열려요.`;
   const rows = Object.values(state.markets)
     .filter(m => m.ex === ex)
     .filter(m => !q || m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q) || m.en.toLowerCase().includes(q))
@@ -817,14 +1236,14 @@ function renderList() {
   if (!marketsLoaded[ex]) { $('list').innerHTML = '<li class="note">종목을 불러오는 중…</li>'; return; }
   $('list').innerHTML = rows.length ? rows.slice(0, 300).map(m => {
     const t = state.tickers[m.code];
-    const on = state.favs.includes(m.code);
+    const on = favs().includes(m.code);
     const right = t ? `<span class="${cls(t.rate)}" style="text-align:right">${fmtP(m.code, t.price)}<br><small class="${cls(t.rate)}">${pct(t.rate)}</small></span>` : '';
     const left = ex === 'binance'
       ? `<span>${esc(m.label)}<br><small>${esc(m.name)}</small></span>`
       : `<span>${esc(m.name)}<br><small>${esc(m.label)}/KRW</small></span>`;
     return `<li>
       <button class="open" data-code="${esc(m.code)}">${left}${right}</button>
-      <button class="star" data-star="${esc(m.code)}" aria-pressed="${on}" aria-label="${esc(m.label)} ${on ? '관심종목에서 빼기' : '관심종목에 추가'}">
+      <button class="star" data-star="${esc(m.code)}" aria-pressed="${on}" aria-label="${esc(m.label)} ${on ? '폴더에서 빼기' : '폴더에 추가'}">
         <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
       </button>
     </li>`;
@@ -854,7 +1273,7 @@ $('list').addEventListener('click', e => {
   const s = e.target.closest('button[data-star]');
   if (s) {
     toggleFav(s.dataset.star);
-    s.setAttribute('aria-pressed', String(state.favs.includes(s.dataset.star)));
+    s.setAttribute('aria-pressed', String(favs().includes(s.dataset.star)));
     return;
   }
   const b = e.target.closest('button.open');
@@ -864,7 +1283,8 @@ $('list').addEventListener('click', e => {
   select(b.dataset.code);
 });
 
-// ---------- PWA: 설치 버튼, 서비스 워커 ----------
+// ---------- PWA: 설치 안내, 서비스 워커 ----------
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 let deferred = null;
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
@@ -872,12 +1292,15 @@ window.addEventListener('beforeinstallprompt', e => {
   $('install').hidden = false;
 });
 $('install').addEventListener('click', async () => {
-  if (!deferred) return;
+  if (!deferred) { location.href = 'download/'; return; }
   deferred.prompt();
   await deferred.userChoice.catch(() => {});
   deferred = null;
   $('install').hidden = true;
 });
+// 브라우저로 열었을 때만 설치 안내 띠를 보여 줌
+$('installBar').hidden = standalone || store.get('installBarOff', '') === '1';
+$('installBarClose').addEventListener('click', () => { store.set('installBarOff', '1'); $('installBar').hidden = true; });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
@@ -887,9 +1310,10 @@ renderTF();
 buildIndicators();
 renderHeader();
 renderWatch();
+renderStatus();
 route();
-// 관심종목에 있는 거래소의 종목 정보(이름, 호가 자릿수)를 먼저 받음
-[...new Set([...state.favs, state.market].map(exOf))].forEach(loadMarkets);
-loadTickers([...state.favs, state.market]);
+loadMarkets('upbit');
+if (allFavs().concat(state.market).some(c => exOf(c) === 'binance')) loadMarkets('binance');
+loadTickers([...favs(), state.market]);
 connect();
 }

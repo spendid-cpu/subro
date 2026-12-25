@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SUBRO 앱 설치</title>
+<meta name="description" content="SUBRO 앱 설치: 업비트 원화·바이낸스 USDT 선물 관심종목과 실시간 코인 차트를 홈 화면 앱으로 쓰세요.">
+<meta name="theme-color" content="#101318">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon-192.png">
+<link rel="apple-touch-icon" href="../icons/icon-192.png">
+<style>
+:root{--bg:#101318;--panel:#171b22;--line:#252b35;--ink:#e8ebf0;--mut:#8a93a3;--acc:#ffc93c;--up:#f0454f;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Pretendard","Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{max-width:560px;margin:0 auto;padding:32px 20px 48px}
+[hidden]{display:none!important}
+.hero{display:flex;align-items:center;gap:16px}
+.hero img{width:84px;height:84px;border-radius:20px;background:#0b0d11;border:1px solid var(--line)}
+h1{margin:0;font-size:34px;line-height:1.05;letter-spacing:.02em}
+.hero p{margin:6px 0 0;color:var(--mut);font-size:15px}
+.feats{display:flex;flex-wrap:wrap;gap:6px;margin:20px 0 0;padding:0;list-style:none}
+.feats li{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px;color:var(--mut)}
+.cta{margin-top:28px;display:grid;gap:10px}
+.btn{display:flex;justify-content:center;align-items:center;gap:8px;min-height:54px;border-radius:12px;border:0;font:inherit;font-weight:800;font-size:17px;text-decoration:none;cursor:pointer}
+.primary{background:var(--acc);color:#101318}
+.secondary{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+.done{padding:14px 16px;border-radius:12px;background:rgba(46,204,113,.12);border:1px solid rgba(46,204,113,.4);color:#2ecc71;font-weight:700;text-align:center}
+h2{font-size:19px;margin:36px 0 12px}
+.guide{display:grid;gap:10px}
+details{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+details[open]{border-color:color-mix(in srgb,var(--acc) 50%,var(--line))}
+summary{cursor:pointer;padding:14px 16px;font-weight:700;list-style:none;display:flex;justify-content:space-between;gap:8px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";color:var(--mut)}
+details[open] summary::after{content:"−"}
+summary small{color:var(--acc);font-weight:700}
+ol{margin:0;padding:0 16px 16px 36px;color:var(--mut)}
+ol li{margin:4px 0}
+ol b{color:var(--ink)}
+.url{display:flex;gap:8px;align-items:center;margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 14px}
+.url code{flex:1;font-size:14px;overflow-wrap:anywhere;color:var(--ink)}
+.url button{flex:none;min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+.qr{display:flex;gap:16px;align-items:center;margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.qr div{flex:none;background:#fff;border-radius:8px;padding:8px;line-height:0}
+.qr div svg{width:132px;height:132px}
+.qr p{margin:0;color:var(--mut);font-size:14px}
+.note{margin-top:28px;color:#5d6574;font-size:13px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+  <section class="hero">
+    <img src="../icons/icon-192.png" alt="">
+    <div>
+      <h1>SUBRO</h1>
+      <p>업비트 원화 · 바이낸스 USDT 선물 실시간 차트</p>
+    </div>
+  </section>
+  <ul class="feats">
+    <li>관심종목 폴더 5개</li><li>실시간 캔들 차트</li><li>RSI · 스토캐스틱 RSI · MACD · 볼린저밴드</li><li>설치 용량 1MB 미만</li>
+  </ul>
+
+  <div class="cta">
+    <p id="already" class="done" hidden>이미 앱으로 설치되어 있어요</p>
+    <button id="installBtn" class="btn primary" hidden>앱 설치하기</button>
+    <a class="btn secondary" href="../">설치 없이 웹에서 바로 열기</a>
+  </div>
+
+  <h2>설치 방법</h2>
+  <div class="guide" id="guide">
+    <details data-os="samsung">
+      <summary>삼성 인터넷<small data-me hidden>지금 쓰는 브라우저</small></summary>
+      <ol>
+        <li>아래쪽 <b>메뉴(≡)</b>를 눌러요.</li>
+        <li><b>현재 페이지 추가</b>를 누르고 <b>홈 화면</b>을 골라요.</li>
+        <li>홈 화면에 생긴 <b>SUBRO</b> 아이콘으로 열어요.</li>
+      </ol>
+    </details>
+    <details data-os="chrome">
+      <summary>안드로이드 크롬<small data-me hidden>지금 쓰는 브라우저</small></summary>
+      <ol>
+        <li>위에 <b>앱 설치하기</b> 버튼이 보이면 눌러요.</li>
+        <li>버튼이 없으면 오른쪽 위 <b>⋮</b> 메뉴에서 <b>앱 설치</b>(또는 <b>홈 화면에 추가</b>)를 눌러요.</li>
+      </ol>
+    </details>
+    <details data-os="ios">
+      <summary>아이폰 · 아이패드<small data-me hidden>지금 쓰는 기기</small></summary>
+      <ol>
+        <li><b>Safari</b>로 이 페이지를 열어요.</li>
+        <li>아래쪽 <b>공유 버튼(네모에 위쪽 화살표)</b>을 눌러요.</li>
+        <li><b>홈 화면에 추가</b>를 누르고 오른쪽 위 <b>추가</b>를 눌러요.</li>
+      </ol>
+    </details>
+    <details data-os="desktop">
+      <summary>PC (크롬 · 엣지)<small data-me hidden>지금 쓰는 기기</small></summary>
+      <ol>
+        <li>주소창 오른쪽의 <b>설치 아이콘</b>을 누르거나, 위 <b>앱 설치하기</b> 버튼을 눌러요.</li>
+        <li>휴대폰에 설치하려면 아래 QR 코드를 휴대폰 카메라로 찍어요.</li>
+      </ol>
+    </details>
+  </div>
+
+  <h2>설치 주소</h2>
+  <div class="url">
+    <code id="dlUrl"></code>
+    <button id="copy">주소 복사</button>
+  </div>
+  <div class="qr" id="qrBox" hidden>
+    <div id="qr" aria-label="설치 주소 QR 코드"></div>
+    <p>휴대폰 카메라로 찍으면 이 설치 페이지가 열려요.</p>
+  </div>
+
+  <p class="note">시세 출처: 업비트·바이낸스 공개 API. 시세는 참고용이며 투자 판단의 근거로 쓰지 마세요.</p>
+</main>
+
+<script src="../vendor/qrcode.js"></script>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const os = ios ? 'ios' : /SamsungBrowser/.test(ua) ? 'samsung' : /Android/.test(ua) ? 'chrome' : 'desktop';
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+  // 지금 쓰는 브라우저의 안내를 펼쳐 둠
+  const mine = document.querySelector(`details[data-os="${os}"]`);
+  if (mine) {
+    mine.open = true;
+    mine.querySelector('[data-me]').hidden = false;
+    mine.parentNode.prepend(mine);
+  }
+  if (standalone) $('already').hidden = false;
+
+  let deferred = null;
+  addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    deferred = e;
+    $('installBtn').hidden = false;
+  });
+  addEventListener('appinstalled', () => {
+    $('installBtn').hidden = true;
+    $('already').hidden = false;
+  });
+  $('installBtn').addEventListener('click', async () => {
+    if (!deferred) return;
+    deferred.prompt();
+    await deferred.userChoice.catch(() => {});
+    deferred = null;
+    $('installBtn').hidden = true;
+  });
+
+  const url = location.origin + location.pathname;
+  $('dlUrl').textContent = url;
+  $('copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(url); $('copy').textContent = '복사했어요'; }
+    catch { $('copy').textContent = '길게 눌러 복사'; }
+    setTimeout(() => { $('copy').textContent = '주소 복사'; }, 2000);
+  });
+
+  // PC에서 열면 휴대폰으로 찍을 QR 코드를 보여 줌
+  if (os === 'desktop' && window.qrcode) {
+    const q = qrcode(0, 'M');
+    q.addData(url);
+    q.make();
+    $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    $('qrBox').hidden = false;
+  }
+
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('../sw.js', { scope: '../' }).catch(() => {});
+  }
+}
+</script>
+</body>
+</html>
