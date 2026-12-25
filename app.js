@@ -181,7 +181,7 @@ const EX = {
       return rows.map(t => ({ code: 'BN:' + t.symbol, price: +t.lastPrice, change: +t.priceChange, rate: +t.priceChangePercent / 100, high: +t.highPrice, low: +t.lowPrice, turnover: +t.quoteVolume }));
     },
     async candles(code, tf, before) {
-      let url = `${BINANCE}/klines?symbol=${encodeURIComponent(code.slice(3))}&interval=${tf.id}&limit=500`;
+      let url = `${BINANCE}/klines?symbol=${encodeURIComponent(code.slice(3))}&interval=${tf.id}&limit=1000`;
       if (before) url += '&endTime=' + (before * 1000 - 1);
       const rows = await getJSON(url);
       return rows.map(k => ({ t: k[0] / 1000, open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
@@ -805,6 +805,94 @@ function mfi(cs, n = 14) {
     return neg === 0 ? 100 : 100 - 100 / (1 + pos / neg);
   });
 }
+// ---------- My Cloud SR (사용자 Pine Script v5를 옮김) ----------
+// 1분봉 기준 길이(60·200·1200)를 지금 봉 간격에 맞게 바꿔 계산. 봉이 닫힌 뒤에만 신호를 냄(진행 중인 마지막 봉 제외)
+const CSR = { len1: 60, len2: 200, bigLen: 1200, piv: 10, slope: 5, stopAtr: 0.5, rr: 1.5, fee: 0.11, minRisk: 0.4 };
+const csrLens = () => {
+  const tfMin = Math.max(1, state.tf.sec / 60);
+  const f = Math.max(2, Math.round(CSR.len1 / tfMin));
+  return { f, s: Math.max(f + 1, Math.round(CSR.len2 / tfMin)), big: Math.max(10, Math.round(CSR.bigLen / tfMin)) };
+};
+// 첫 값에서 시작하는 EMA(불러온 봉이 적어도 바로 그릴 수 있게)
+function emaFirst(a, n) {
+  const m = 2 / (n + 1), out = [];
+  let p = null;
+  for (const v of a) { p = p == null ? v : v * m + p * (1 - m); out.push(p); }
+  return out;
+}
+// 고점·저점: 가운데 봉이 좌우 piv개보다 높/낮으면, piv봉 뒤(i)에 확정
+function pivots(cs, piv) {
+  const n = cs.length, ph = new Array(n).fill(null), pl = new Array(n).fill(null);
+  for (let i = 2 * piv; i < n; i++) {
+    const c = i - piv;
+    let hi = true, lo = true;
+    for (let k = c - piv; k <= c + piv && (hi || lo); k++) {
+      if (k === c) continue;
+      if (k < c ? cs[k].high >= cs[c].high : cs[k].high > cs[c].high) hi = false;
+      if (k < c ? cs[k].low <= cs[c].low : cs[k].low < cs[c].low) lo = false;
+    }
+    if (hi) ph[i] = cs[c].high;
+    if (lo) pl[i] = cs[c].low;
+  }
+  return { ph, pl };
+}
+function cloudSR(cs) {
+  const n = cs.length, { f, s, big } = csrLens();
+  const close = cs.map(c => c.close);
+  const eFast = emaFirst(close, f), eSlow = emaFirst(close, s), eBig = emaFirst(close, big), atrA = atr(cs, 14);
+  const { ph, pl } = pivots(cs, CSR.piv);
+  const res = new Array(n).fill(null), sup = new Array(n).fill(null), stp = new Array(n).fill(null), tgt = new Array(n).fill(null);
+  const marks = [], st = { L: { n: 0, w: 0, r: 0 }, S: { n: 0, w: 0, r: 0 } };
+  let r = null, sp = null, pos = 0, entry = 0, stop = 0, target = 0;
+  const warm = Math.min(2 * s, Math.floor(n / 3));
+  for (let i = 0; i < n; i++) {
+    const c = cs[i], done = i < n - 1;
+    const brokeUp = done && r != null && c.close > r, brokeDn = done && sp != null && c.close < sp;
+    if (ph[i] != null) r = ph[i];
+    if (pl[i] != null) sp = pl[i];
+    if (brokeUp && ph[i] == null) r = null;
+    if (brokeDn && pl[i] == null) sp = null;
+    res[i] = r; sup[i] = sp;
+    if (brokeUp) marks.push({ i, t: 'bu' });
+    if (brokeDn) marks.push({ i, t: 'bd' });
+    // 거래 계산: 한 번에 하나, 한 봉에서 손절·목표 둘 다 닿으면 손절
+    const wasFlat = pos === 0;
+    if (done && pos !== 0) {
+      const risk = Math.abs(entry - stop), feeR = entry * CSR.fee / 100 / risk;
+      const hitStop = pos === 1 ? c.low <= stop : c.high >= stop;
+      const hitTgt = pos === 1 ? c.high >= target : c.low <= target;
+      if (hitStop || hitTgt) {
+        const won = hitTgt && !hitStop, o = pos === 1 ? st.L : st.S;
+        o.n++; o.w += won ? 1 : 0; o.r += (won ? CSR.rr : -1) - feeR;
+        pos = 0;
+      }
+    }
+    if (done && wasFlat && i >= Math.max(warm, CSR.slope + 1) && atrA[i] != null) {
+      const cTop = Math.max(eFast[i], eSlow[i]), cBot = Math.min(eFast[i], eSlow[i]);
+      const pTop = Math.max(eFast[i - 1], eSlow[i - 1]), pBot = Math.min(eFast[i - 1], eSlow[i - 1]);
+      const upTrend = eFast[i] > eSlow[i] && eSlow[i] > eSlow[i - CSR.slope];
+      const dnTrend = eFast[i] < eSlow[i] && eSlow[i] < eSlow[i - CSR.slope];
+      const bigUp = c.close > eBig[i] && eBig[i] > eBig[i - CSR.slope];
+      const bigDn = c.close < eBig[i] && eBig[i] < eBig[i - CSR.slope];
+      const longSig = upTrend && c.low <= cTop && c.close > cTop && c.close > c.open && cs[i - 1].close >= pBot && bigUp;
+      const shortSig = dnTrend && c.high >= cBot && c.close < cBot && c.close < c.open && cs[i - 1].close <= pTop && bigDn;
+      if (longSig) {
+        pos = 1; entry = c.close;
+        stop = Math.min(Math.min(c.low, cBot) - atrA[i] * CSR.stopAtr, c.close * (1 - CSR.minRisk / 100));
+        target = entry + (entry - stop) * CSR.rr;
+        marks.push({ i, t: 'L' });
+      } else if (shortSig) {
+        pos = -1; entry = c.close;
+        stop = Math.max(Math.max(c.high, cTop) + atrA[i] * CSR.stopAtr, c.close * (1 + CSR.minRisk / 100));
+        target = entry - (stop - entry) * CSR.rr;
+        marks.push({ i, t: 'S' });
+      }
+    }
+    if (pos !== 0) { stp[i] = stop; tgt[i] = target; }
+  }
+  return { eFast, eSlow, eBig, res, sup, stp, tgt, marks, stats: st };
+}
+
 const compact = v => {
   const x = Math.abs(v), s = v < 0 ? '-' : '';
   if (x >= 1e9) return s + (x / 1e9).toFixed(2) + 'B';
@@ -822,6 +910,7 @@ const IND = [
   { id: 'ichi', name: '일목균형표', desc: '9, 26, 52 · 전환·기준·선행·후행', pane: 'main', on: false },
   { id: 'psar', name: '파라볼릭 SAR', desc: '0.02, 0.2 · 점', pane: 'main', on: false },
   { id: 'vwap', name: 'VWAP', desc: '거래량 가중 평균가 · 매일 오전 9시 초기화', pane: 'main', on: false },
+  { id: 'csr',  name: 'My Cloud SR', desc: '1분 구름 60·200 · 큰 추세 1200 · 구름 되돌림 신호와 손익(R) 계산', pane: 'main', on: false },
   { id: 'vol',  name: '거래량', desc: '캔들 아래 막대', pane: 'main', on: true },
   { id: 'rsi',  name: 'RSI', desc: '14 · 기준선 70/30', pane: 'sub', on: false },
   { id: 'srsi', name: '스토캐스틱 RSI', desc: '14, 14, 3, 3 · 기준선 80/20', pane: 'sub', on: true },
@@ -859,6 +948,10 @@ const SPEC = {
   ichi: { calc: (a, cs) => ichimoku(cs),
           lines: { conv: { color: '#3dd6ff' }, base: { color: '#f0454f' }, spanA: { color: 'rgba(46,204,113,.8)' }, spanB: { color: 'rgba(255,138,61,.8)' }, lag: { color: 'rgba(199,125,255,.7)' } },
           leg: [['conv', '전환'], ['base', '기준'], ['spanA', '선행1'], ['spanB', '선행2']] },
+  csr:  { calc: (a, cs) => cloudSR(cs),
+          lines: { eFast: { color: 'rgba(255,255,255,.95)', lineWidth: 2 }, eSlow: { color: 'rgba(255,255,255,.55)' }, eBig: { color: 'rgba(255,201,60,.75)', lineWidth: 2 },
+                   res: { color: 'rgba(240,69,79,.85)', steps: true, breaks: true }, sup: { color: 'rgba(38,198,178,.85)', steps: true, breaks: true },
+                   stp: { color: 'rgba(255,138,61,.9)', breaks: true, lineStyle: 2 }, tgt: { color: 'rgba(61,214,255,.9)', breaks: true, lineStyle: 2 } } },
   psar: { calc: (a, cs) => ({ s: psar(cs) }), lines: { s: { color: '#e8ebf0', dots: true } }, leg: [['s', 'SAR']] },
   vwap: { calc: (a, cs) => ({ v: vwap(cs) }), lines: { v: { color: '#ff7eb6', lineWidth: 2 } }, leg: [['v', 'VWAP']] },
   stoch: { calc: (a, cs) => stoch(cs),
@@ -889,6 +982,18 @@ const chart = LC.createChart($('chart'), {
 const candleS = chart.addSeries(LC.CandlestickSeries, {
   upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
 });
+// 신호·돌파 표시(My Cloud SR)
+const markersApi = LC.createSeriesMarkers(candleS, []);
+function setMarks(data) {
+  const m = data.csr ? data.csr.marks.map(({ i, t }) => {
+    const time = state.candles[i].time;
+    if (t === 'L') return { time, position: 'belowBar', color: '#7cfc00', shape: 'arrowUp', size: 1.2 };
+    if (t === 'S') return { time, position: 'aboveBar', color: '#ff4fd8', shape: 'arrowDown', size: 1.2 };
+    return { time, position: t === 'bu' ? 'aboveBar' : 'belowBar', color: 'rgba(160,166,178,.8)', shape: 'circle', size: 0.4 };
+  }) : [];
+  markersApi.setMarkers(m);
+  state.markN = state.candles.length;
+}
 const volBar = c => ({ time: c.time, value: c.volume, color: c.close >= c.open ? 'rgba(240,69,79,.45)' : 'rgba(61,127,255,.45)' });
 
 // 켜진 지표의 시리즈들: { id, key, series, kind }
@@ -922,12 +1027,13 @@ function buildIndicators() {
     for (const [key, o] of Object.entries(sp.lines)) {
       const s = chart.addSeries(LC.LineSeries, {
         color: o.color, lineWidth: o.lineWidth || 1, lineStyle: o.lineStyle || 0, title: o.title || '',
-        lineVisible: !o.dots, pointMarkersVisible: !!o.dots, pointMarkersRadius: 1.6,
+        lineVisible: !o.dots, pointMarkersVisible: !!o.dots, pointMarkersRadius: 1.6, lineType: o.steps ? 1 : 0,
         priceLineVisible: false, lastValueVisible: !!o.lastValueVisible, crosshairMarkerVisible: false,
         ...(sp.fixed ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: sp.fixed[0], maxValue: sp.fixed[1] } }) } : {}),
+        ...(o.breaks ? { autoscaleInfoProvider: () => null } : {}), // 지지·저항·손절·목표선은 가격 축 범위를 넓히지 않음
         ...fmtOpt,
       }, p);
-      indSeries.push({ id: d.id, key, series: s, kind: 'line' });
+      indSeries.push({ id: d.id, key, series: s, kind: 'line', breaks: !!o.breaks });
     }
     if (sp.levels) {
       const s0 = indSeries.find(x => x.id === d.id).series;
@@ -950,6 +1056,18 @@ function point(c, v, kind) {
   if (kind === 'hist') return { time: c.time, value: v, color: v >= 0 ? 'rgba(240,69,79,.6)' : 'rgba(61,127,255,.6)' };
   return { time: c.time, value: v };
 }
+// 끊기는 선: 차트 라이브러리는 빈 곳을 이어 그리므로, 빈 구간은 이웃 값으로 채우고 투명하게 칠함
+function gapLine(arr) {
+  const cs = state.candles, out = [];
+  let last = null;
+  for (let i = 0; i < cs.length; i++) {
+    if (arr[i] != null) { last = arr[i]; out.push({ time: cs[i].time, value: arr[i] }); continue; }
+    let v = last;
+    if (i + 1 < cs.length && arr[i + 1] != null) v = arr[i + 1]; // 다음 구간이 시작되기 직전엔 그 값으로 맞춰 사선이 안 생기게
+    if (v != null) out.push({ time: cs[i].time, value: v, color: 'transparent' });
+  }
+  return out;
+}
 function drawAll() {
   candleS.setData(state.candles);
   if (volS) volS.setData(state.candles.map(volBar));
@@ -957,9 +1075,11 @@ function drawAll() {
   for (const x of indSeries) {
     const arr = data[x.id][x.key];
     const pts = [];
-    state.candles.forEach((c, i) => { if (arr[i] != null) pts.push(point(c, arr[i], x.kind)); });
+    if (x.breaks) pts.push(...gapLine(arr));
+    else state.candles.forEach((c, i) => { if (arr[i] != null) pts.push(point(c, arr[i], x.kind)); });
     x.series.setData(pts);
   }
+  setMarks(data);
   state.lastInd = data;
   legend();
 }
@@ -971,7 +1091,10 @@ function updateLast(c) {
   for (const x of indSeries) {
     const v = data[x.id][x.key][i];
     if (v != null) x.series.update(point(c, v, x.kind));
+    else if (x.breaks) { const prev = data[x.id][x.key].slice(0, i).reverse().find(y => y != null); if (prev != null) x.series.update({ time: c.time, value: prev, color: 'transparent' }); }
   }
+  // 새 봉이 생기면 직전 봉이 닫힌 것이라 신호를 다시 계산(지지·저항·손절선도 과거 값이 바뀔 수 있어 전부 다시 그림)
+  if (data.csr && state.candles.length !== state.markN) { drawAll(); return; }
   state.lastInd = data;
 }
 function setPriceFormat(p) {
@@ -988,6 +1111,7 @@ function legend(c = state.candles[state.candles.length - 1]) {
   const v = (id, key) => (D[id] && D[id][key] && D[id][key][i] != null ? D[id][key][i] : null);
   const r = (c.close - c.open) / c.open;
   const parts = [];
+  let csrRow = '';
   if (D.ma) parts.push(...[['m7', 'MA7', C.ma[0]], ['m25', 'MA25', C.ma[1]], ['m99', 'MA99', C.ma[2]]].map(([k, n, col]) => v('ma', k) == null ? '' : `<i style="color:${col}">${n} ${fmt(v('ma', k), d)}</i>`));
   if (D.ema) parts.push(...[['e20', 'EMA20', C.ema[0]], ['e60', 'EMA60', C.ema[1]]].map(([k, n, col]) => v('ema', k) == null ? '' : `<i style="color:${col}">${n} ${fmt(v('ema', k), d)}</i>`));
   for (const id of ['ichi', 'psar', 'vwap']) {
@@ -995,10 +1119,16 @@ function legend(c = state.candles[state.candles.length - 1]) {
     const sp = SPEC[id];
     for (const [k, n] of sp.leg) if (v(id, k) != null) parts.push(`<i style="color:${sp.lines[k].color}">${n} ${fmt(v(id, k), d)}</i>`);
   }
+  if (D.csr) {
+    const { L, S } = D.csr.stats, N = L.n + S.n, R = L.r + S.r;
+    const sg = x => (x >= 0 ? '+' : '') + x.toFixed(2) + 'R';
+    csrRow = (`<span>My Cloud SR 거래 ${N} · 승률 ${N ? (100 * (L.w + S.w) / N).toFixed(1) + '%' : '-'} · 합계 <b class="${R >= 0 ? 'up' : 'down'}">${sg(R)}</b> (롱 ${L.n}건 ${sg(L.r)} / 숏 ${S.n}건 ${sg(S.r)})</span>`);
+  }
   if (D.bb && v('bb', 'mid') != null) parts.push(`<i style="color:${C.bb}">BB ${fmt(v('bb', 'up'), d)} / ${fmt(v('bb', 'mid'), d)} / ${fmt(v('bb', 'lo'), d)}</i>`);
   $('legend').innerHTML =
     `<div><i>시 ${fmt(c.open, d)}</i><i>고 ${fmt(c.high, d)}</i><i>저 ${fmt(c.low, d)}</i><i class="${cls(r)}">종 ${fmt(c.close, d)}</i></div>` +
-    (parts.join('') ? `<div>${parts.join('')}</div>` : '');
+    (parts.join('') ? `<div>${parts.join('')}</div>` : '') +
+    (csrRow ? `<div class="legcsr">${csrRow}</div>` : '');
 }
 chart.subscribeCrosshairMove(p => {
   const c = p && p.time ? state.candles.find(x => x.time === p.time) : null;
@@ -1029,6 +1159,7 @@ $('indList').addEventListener('change', e => {
   IND.find(d => d.id === id).on = e.target.checked;
   saveInd();
   buildIndicators();
+  if (id === 'csr' && e.target.checked) ensureHistory();
 });
 
 // ---------- 캔들 ----------
@@ -1111,6 +1242,7 @@ async function loadCandles() {
     showRecent();
     hideMsg();
     ccSave(key, state.candles);
+    setTimeout(ensureHistory, 50);
   } catch (e) {
     if (e instanceof Stale || my !== state.seq) return;
     clearWait();
@@ -1121,6 +1253,22 @@ async function loadCandles() {
   } finally {
     if (my === state.seq) state.loading = false;
   }
+}
+// My Cloud SR은 큰 추세(1분봉 1200개)를 계산하려면 과거 봉이 더 필요해서, 켜져 있으면 모자란 만큼 더 불러옴
+let historyBusy = false;
+async function ensureHistory() {
+  if (historyBusy || !isOn('csr')) return;
+  historyBusy = true;
+  const my = state.seq;
+  try {
+    const need = Math.min(3000, csrLens().big * 2 + 50);
+    for (let k = 0; k < 10 && my === state.seq && !state.noMore && state.candles.length < need; k++) {
+      while (state.loading || state.needFit || state.loadingOlder) { await sleep(150); if (my !== state.seq) return; }
+      const before = state.candles.length;
+      await loadOlder();
+      if (state.candles.length === before) break;
+    }
+  } finally { historyBusy = false; }
 }
 async function loadOlder() {
   if (state.loadingOlder || state.noMore || state.needFit || state.loading || !state.candles.length || $('vChart').hidden) return;
