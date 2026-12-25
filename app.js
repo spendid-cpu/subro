@@ -2499,8 +2499,10 @@ const TOOL_NAME = { trend: '추세선', hline: '수평선', fib: '피보나치',
 function drawLoad() {
   DRAW.code = state.market;
   try { DRAW.items = JSON.parse(store.get('draw:' + state.market, '[]')) || []; } catch { DRAW.items = []; }
-  DRAW.sel = -1; DRAW.pts = []; DRAW.cur = null;
+  DRAW.sel = -1; DRAW.pts = []; DRAW.cur = null; DRAW.tool = null; DRAW.drag = null;
   drawUi();
+  // 그린 게 없는 종목으로 오면 화면을 다시 그리지 않아 앞 종목 선이 남아 보이던 문제: 한 번은 꼭 지우고 다시 그림
+  dcv.dataset.dirty = 1;
 }
 function drawSave() { store.set('draw:' + DRAW.code, JSON.stringify(DRAW.items)); }
 
@@ -3135,7 +3137,7 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 30';
+$('ver').textContent = '버전 31';
 // 테스트용: 화면 상태 읽기
 window.SUBRO_DEBUG = { state, chart, M };
 }
