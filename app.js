@@ -1006,9 +1006,9 @@ const IP = {
   ichi:  [['c', '전환선', 9, 1, 100, 1], ['b', '기준선', 26, 1, 200, 1], ['s', '선행스팬2', 52, 1, 300, 1], ['d', '이동(후행)', 26, 1, 200, 1]],
   psar:  [['st', '가속도', 0.02, 0.001, 0.2, 0.001], ['mx', '최대 가속도', 0.2, 0.01, 1, 0.01]],
   rsi:   [['n', '기간', 14, 2, 200, 1], ['hi', '위 기준선', 70, 50, 100, 1], ['lo', '아래 기준선', 30, 0, 50, 1]],
-  srsi:  [['r', 'RSI 기간', 14, 2, 200, 1], ['s', '스토캐스틱 기간', 14, 2, 200, 1], ['k', '%K', 3, 1, 50, 1], ['d', '%D', 3, 1, 50, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
-  srsi2: [['r', 'RSI 기간', 21, 2, 200, 1], ['s', '스토캐스틱 기간', 21, 2, 200, 1], ['k', '%K', 5, 1, 50, 1], ['d', '%D', 5, 1, 50, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
-  srsi3: [['r', 'RSI 기간', 34, 2, 300, 1], ['s', '스토캐스틱 기간', 34, 2, 300, 1], ['k', '%K', 8, 1, 50, 1], ['d', '%D', 8, 1, 50, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
+  srsi:  [['k', '%K', 3, 1, 50, 1], ['d', '%D', 3, 1, 50, 1], ['r', 'RSI 기간', 5, 2, 200, 1], ['s', '스토캐스틱 기간', 5, 2, 200, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
+  srsi2: [['k', '%K', 6, 1, 50, 1], ['d', '%D', 6, 1, 50, 1], ['r', 'RSI 기간', 10, 2, 200, 1], ['s', '스토캐스틱 기간', 10, 2, 200, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
+  srsi3: [['k', '%K', 12, 1, 50, 1], ['d', '%D', 12, 1, 50, 1], ['r', 'RSI 기간', 20, 2, 300, 1], ['s', '스토캐스틱 기간', 20, 2, 300, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
   stoch: [['n', '기간', 14, 2, 200, 1], ['k', '%K', 3, 1, 50, 1], ['d', '%D', 3, 1, 50, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
   macd:  [['f', '빠른선', 12, 1, 200, 1], ['s', '느린선', 26, 2, 400, 1], ['g', '시그널', 9, 1, 100, 1]],
   dmi:   [['n', '기간', 14, 2, 200, 1], ['lv', 'ADX 기준선', 25, 0, 100, 1]],
@@ -1055,9 +1055,9 @@ const SPEC = {
   srsi: { calc: a => stochRsi(a, pv('srsi', 'r'), pv('srsi', 's'), pv('srsi', 'k'), pv('srsi', 'd')),
           lines: { K: { color: C.k, title: '%K', lastValueVisible: true }, D: { color: C.d, title: '%D', lastValueVisible: true } }, levels: () => lv2('srsi'), fixed: [0, 100] },
   srsi2: { calc: a => stochRsi(a, pv('srsi2', 'r'), pv('srsi2', 's'), pv('srsi2', 'k'), pv('srsi2', 'd')),
-          lines: { K: { color: '#4dd4ac', title: '%K②', lastValueVisible: true }, D: { color: '#ffc93c', title: '%D②', lastValueVisible: true } }, levels: () => lv2('srsi2'), fixed: [0, 100] },
+          lines: { K: { color: '#4dd4ac', title: '%K', lastValueVisible: true }, D: { color: '#ffc93c', title: '%D', lastValueVisible: true } }, levels: () => lv2('srsi2'), fixed: [0, 100] },
   srsi3: { calc: a => stochRsi(a, pv('srsi3', 'r'), pv('srsi3', 's'), pv('srsi3', 'k'), pv('srsi3', 'd')),
-          lines: { K: { color: '#c77dff', title: '%K③', lastValueVisible: true }, D: { color: '#ff7eb6', title: '%D③', lastValueVisible: true } }, levels: () => lv2('srsi3'), fixed: [0, 100] },
+          lines: { K: { color: '#c77dff', title: '%K', lastValueVisible: true }, D: { color: '#ff7eb6', title: '%D', lastValueVisible: true } }, levels: () => lv2('srsi3'), fixed: [0, 100] },
   ichi: { calc: (a, cs) => ichimoku(cs, pv('ichi', 'c'), pv('ichi', 'b'), pv('ichi', 's'), pv('ichi', 'd')),
           lines: { conv: { color: '#3dd6ff' }, base: { color: '#f0454f' }, spanA: { color: 'rgba(46,204,113,.8)' }, spanB: { color: 'rgba(255,138,61,.8)' }, lag: { color: 'rgba(199,125,255,.7)' } },
           leg: [['conv', '전환'], ['base', '기준'], ['spanA', '선행1'], ['spanB', '선행2']] },
@@ -1353,9 +1353,23 @@ function paneIdOf(i) {
 chart.applyOptions({ layout: { panes: { enableResize: false } } });
 const gripBox = $('chart').parentElement;
 function placeGrips() {
-  gripBox.querySelectorAll('.pgrip').forEach(g => g.remove());
+  gripBox.querySelectorAll('.pgrip,.plabel').forEach(g => g.remove());
   const panes = chart.panes();
   let y = $('chart').offsetTop;
+  // 아래 창마다 왼쪽 위에 지표 이름과 수치(예: Stoch RSI 3 3 5 5 · 빠름)
+  let ly = $('chart').offsetTop;
+  panes.forEach((pn, i) => {
+    if (i > 0) {
+      const id = paneIdOf(i), txt = paneLabel(id);
+      if (txt) {
+        const l = document.createElement('div');
+        l.className = 'plabel'; l.style.top = (ly + 3) + 'px'; l.style.left = ($('chart').offsetLeft + 6) + 'px';
+        l.textContent = txt;
+        gripBox.appendChild(l);
+      }
+    }
+    ly += pn.getHeight() + (i ? 1 : 1);
+  });
   for (let i = 0; i < panes.length - 1; i++) {
     y += panes[i].getHeight() + (i ? 1 : 0);
     const g = document.createElement('div');
@@ -1404,6 +1418,14 @@ gripBox.addEventListener('dblclick', e => {
   chart.panes().forEach((pn, i) => pn.setStretchFactor(paneFactor(paneIdOf(i))));
   setTimeout(placeGrips, 0);
 });
+
+const PANE_NAME = { rsi: 'RSI', srsi: 'Stoch RSI', srsi2: 'Stoch RSI', srsi3: 'Stoch RSI', stoch: 'Stoch', macd: 'MACD', dmi: 'DMI', cci: 'CCI', willr: '%R', mfi: 'MFI', atr: 'ATR', obv: 'OBV' };
+const PANE_TAG = { srsi: '빠름', srsi2: '중간', srsi3: '느림' };
+function paneLabel(id) {
+  if (!PANE_NAME[id]) return '';
+  const nums = (IP[id] || []).filter(x => !['hi', 'lo', 'lv'].includes(x[0])).map(x => pv(id, x[0]));
+  return [PANE_NAME[id], ...nums].join(' ') + (PANE_TAG[id] ? ' · ' + PANE_TAG[id] : '');
+}
 // ---------- 캔들 ----------
 // 한 번 본 차트는 기기에 저장해 두고, 다시 열 때 먼저 보여 준 뒤 최신 봉으로 바꿈
 const CC_MAX = 24, CC_KEEP = 400;
@@ -3137,7 +3159,7 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 31';
+$('ver').textContent = '버전 32';
 // 테스트용: 화면 상태 읽기
 window.SUBRO_DEBUG = { state, chart, M };
 }
