@@ -1645,11 +1645,12 @@ function renderStatus() {
       detail += ' ' + Math.max(0, Math.ceil((S.retryAt - Date.now()) / 1000)) + '초 뒤';
     }
     const title = S.st === 'live' ? '숫자는 거래소 시각과 받은 시각의 차이예요(휴대폰 시계 기준)' : '눌러서 지금 다시 연결';
-    return `<button class="chip st-${S.st}" data-sock="${name}" title="${title}"><i aria-hidden="true"></i>${EX[name].label}<b>${detail}</b></button>`;
+    const short = S.st === 'live' && detail !== '대기' ? '' : `<b>${detail}</b>`;
+    return `<button class="chip st-${S.st}" data-sock="${name}" title="${title} · ${detail}"><i aria-hidden="true"></i>${EX[name].label}${short}</button>`;
   });
   if (proxyBase) chips.push(proxyDown
     ? '<button class="chip st-retry" data-proxy="1" title="중계 서버에 연결하지 못해 업비트에 직접 요청하고 있어요"><i aria-hidden="true"></i>중계<b>끊김</b></button>'
-    : '<button class="chip st-live" data-proxy="1" title="업비트 차트를 Cloudflare 중계 서버로 받고 있어요"><i aria-hidden="true"></i>중계<b>사용 중</b></button>');
+    : '<button class="chip st-live" data-proxy="1" title="업비트 차트를 Cloudflare 중계 서버로 받고 있어요"><i aria-hidden="true"></i>중계</button>');
   const html = navigator.onLine ? chips.join('') : '<span class="chip st-offline"><i aria-hidden="true"></i>인터넷 연결이 끊겼어요</span>';
   if ($('status').innerHTML !== html) $('status').innerHTML = html;
   // 차트 화면: 보고 있는 종목의 거래소 연결만 작은 점으로
@@ -1957,7 +1958,8 @@ function sigBadge(code) {
   const done = cs.slice(0, -1), n = done.length, out = [];
   try {
     const r = cloudSR(done), last = r.marks.filter(m => m.t === 'L' || m.t === 'S').pop();
-    if (last && last.i >= n - 3) out.push(last.t === 'L' ? '<i class="bd long">▲롱</i>' : '<i class="bd short">▼숏</i>');
+    // 방금 닫힌 봉에서 나온 신호만(예전엔 최근 3봉이라 너무 자주 보였음)
+    if (last && last.i >= n - 1) out.push(last.t === 'L' ? `<i class="bd long" title="My Cloud SR 롱 신호(${state.tf.label} 봉)">${state.tf.label} SR▲</i>` : `<i class="bd short" title="My Cloud SR 숏 신호(${state.tf.label} 봉)">${state.tf.label} SR▼</i>`);
   } catch {}
   const rs = rsi(done.map(c => c.close), 14)[n - 1];
   if (rs != null && rs <= 30) out.push(`<i class="bd low">RSI ${Math.round(rs)}</i>`);
@@ -2364,8 +2366,9 @@ function fitCanvas() {
 function pxOf(pt) { const x = tToX(pt.t), y = pToY(pt.p); return x == null || y == null ? null : { x, y }; }
 function label(text, x, y, color, align = 'left') {
   dctx.font = '600 11px system-ui, sans-serif';
-  const w = dctx.measureText(text).width + 8;
-  const bx = align === 'right' ? x - w : x;
+  const w = dctx.measureText(text).width + 8, { pw } = paneBox();
+  let bx = align === 'right' ? x - w : x;
+  if (bx + w > pw - 2) bx = Math.max(2, align === 'right' ? pw - 2 - w : x - 32 - w); // 오른쪽 끝에서 잘리면 점 왼쪽에
   dctx.fillStyle = 'rgba(16,19,24,.85)';
   dctx.fillRect(bx, y - 8, w, 16);
   dctx.fillStyle = color;
@@ -2403,8 +2406,15 @@ function drawItem(it, selected) {
     dctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y); dctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
   }
   if (selected) {
-    dctx.fillStyle = '#fff';
-    for (const q of [a, b]) if (q) { dctx.beginPath(); dctx.arc(q.x, q.y, 4.5, 0, Math.PI * 2); dctx.fill(); }
+    // 잡을 수 있는 끝점(손가락용으로 크게) + 가격 표시
+    it.pts.forEach((pt, k) => {
+      const q = [a, b][k];
+      if (!q) return;
+      const qx = it.type === 'hline' ? Math.min(pw - 90, Math.max(40, q.x)) : q.x;
+      dctx.fillStyle = 'rgba(255,255,255,.18)'; dctx.beginPath(); dctx.arc(qx, q.y, 13, 0, Math.PI * 2); dctx.fill();
+      dctx.fillStyle = '#fff'; dctx.beginPath(); dctx.arc(qx, q.y, 5, 0, Math.PI * 2); dctx.fill();
+      if (it.type !== 'hline') label(fmtP(state.market, pt.p), qx + 16, q.y, '#fff');
+    });
   }
   dctx.restore();
 }
@@ -2454,19 +2464,19 @@ function setTool(tool) {
   drawUi();
   dcv.dataset.dirty = 1;
 }
-function finish(pt) {
-  const pts = TOOL_PTS[DRAW.tool] === 1 ? [pt] : [DRAW.pts[0], pt];
+function finish(pt, p1) {
+  const pts = TOOL_PTS[DRAW.tool] === 1 ? [pt] : [p1 || DRAW.pts[0], pt];
   DRAW.items.push({ type: DRAW.tool, pts });
   drawSave();
   DRAW.tool = null; DRAW.pts = []; DRAW.cur = null;
-  dcv.classList.remove('active');
   DRAW.sel = DRAW.items.length - 1;
   drawUi();
+  if (DRAW.justMade !== false) showToast('끝점이나 선을 끌어서 위치를 맞추세요', 2500);
   dcv.dataset.dirty = 1;
 }
 const localXY = e => { const r = dcv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 dcv.addEventListener('pointerdown', e => {
-  if (!DRAW.tool) return;
+  if (!DRAW.tool) { editDown(e); return; }
   e.preventDefault();
   const [x, y] = localXY(e), pt = snap(x, y);
   if (pt.t == null || pt.p == null) return;
@@ -2475,19 +2485,78 @@ dcv.addEventListener('pointerdown', e => {
   else finish(pt);
 });
 dcv.addEventListener('pointermove', e => {
+  if (DRAW.drag) { editMove(e); return; }
   if (!DRAW.tool || !DRAW.pts.length) return;
   const [x, y] = localXY(e);
   DRAW.cur = snap(x, y);
 });
 dcv.addEventListener('pointerup', e => {
+  if (DRAW.drag) { editUp(); return; }
   if (!DRAW.tool || DRAW.pts.length !== 1 || !DRAW.downAt) return;
-  const [x, y] = localXY(e);
-  if (Math.hypot(x - DRAW.downAt[0], y - DRAW.downAt[1]) > 14) finish(snap(x, y)); // 끌어서 그린 경우
+  const [x, y] = localXY(e), [x0, y0] = DRAW.downAt;
   DRAW.downAt = null;
+  if (Math.hypot(x - x0, y - y0) > 14) finish(snap(x, y)); // 끌어서 그린 경우
+  else if (e.pointerType !== 'mouse') {
+    // 손가락으로 한 번 누르면 기본 크기로 바로 만들고, 끝점을 끌어서 맞추게 함
+    const { pw } = paneBox(), x2 = Math.min(pw - 20, x0 + 110), x1 = x2 - 110;
+    const dy = DRAW.tool === 'trend' ? -60 : 70;
+    finish({ t: xToT(x2), p: yToP(y0 + (DRAW.tool === 'trend' ? dy : dy)) }, { t: xToT(x1), p: yToP(y0) });
+  }
 });
+dcv.addEventListener('pointercancel', () => { DRAW.drag = null; });
+
+// ----- 고른 작도 끌어서 고치기 -----
+// 손가락이 점을 가리지 않도록 손가락이 움직인 만큼만 점을 옮김(점 위를 정확히 누를 필요 없음)
+function editDown(e) {
+  const [x, y] = localXY(e), touch = e.pointerType !== 'mouse';
+  const it = DRAW.items[DRAW.sel];
+  let mode = null, k = -1;
+  if (it) {
+    const { pw } = paneBox();
+    it.pts.forEach((pt, i) => {
+      const q = pxOf(pt);
+      if (!q) return;
+      const qx = it.type === 'hline' ? Math.min(pw - 90, Math.max(40, q.x)) : q.x;
+      if (Math.hypot(x - qx, y - q.y) < (touch ? 26 : 12) && k < 0) k = i;
+    });
+    if (k >= 0 && it.type !== 'hline') mode = 'pt';
+    else if (hitTest(x, y, touch ? 22 : 10) === DRAW.sel) mode = 'move';
+  }
+  if (!mode) {
+    const j = hitTest(x, y, touch ? 22 : 10);
+    if (j >= 0) { DRAW.sel = j; mode = 'move'; }
+    else { DRAW.sel = -1; drawUi(); dcv.dataset.dirty = 1; return; } // 빈 곳: 선택 풀고 차트를 다시 움직일 수 있게
+  }
+  e.preventDefault();
+  const cur = DRAW.items[DRAW.sel];
+  DRAW.drag = { mode, k, x, y, px: cur.pts.map(pxOf), moved: false };
+  dcv.setPointerCapture(e.pointerId);
+  drawUi(); dcv.dataset.dirty = 1;
+}
+function editMove(e) {
+  const d = DRAW.drag, it = DRAW.items[DRAW.sel];
+  if (!d || !it) return;
+  const [x, y] = localXY(e), dx = x - d.x, dy = y - d.y;
+  if (!d.moved && Math.hypot(dx, dy) < 3) return;
+  d.moved = true;
+  const at = (q, sx, sy) => ({ t: xToT(q.x + sx), p: yToP(q.y + sy) });
+  if (d.mode === 'pt') {
+    const q = d.px[d.k], s = snap(q.x + dx, q.y + dy);
+    if (s.t != null && s.p != null) it.pts[d.k] = s;
+  } else {
+    it.pts = it.pts.map((pt, i) => { const q = d.px[i]; if (!q) return pt; const n = at(q, it.type === 'hline' ? 0 : dx, dy); return n.t == null || n.p == null ? pt : { t: it.type === 'hline' ? pt.t : n.t, p: n.p }; });
+  }
+  dcv.dataset.dirty = 1;
+}
+function editUp() {
+  const d = DRAW.drag;
+  DRAW.drag = null;
+  if (d && d.moved) drawSave();
+  dcv.dataset.dirty = 1;
+}
 
 // 그려 둔 것 고르기(누르면 선택 → 지우기 버튼)
-function hitTest(x, y) {
+function hitTest(x, y, tol = 10) {
   const near = (px, py, ax, ay, bx, by) => {
     const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy, k = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0;
     return Math.hypot(px - (ax + k * dx), py - (ay + k * dy));
@@ -2496,19 +2565,19 @@ function hitTest(x, y) {
   for (let i = DRAW.items.length - 1; i >= 0; i--) {
     const it = DRAW.items[i], [a, b] = it.pts.map(pxOf);
     if (!a) continue;
-    if (it.type === 'hline' && Math.abs(y - a.y) < 10) return i;
+    if (it.type === 'hline' && Math.abs(y - a.y) < tol) return i;
     if (!b) continue;
-    if (it.type === 'trend' && near(x, y, a.x, a.y, b.x, b.y) < 10) return i;
+    if (it.type === 'trend' && near(x, y, a.x, a.y, b.x, b.y) < tol) return i;
     if (it.type === 'box' && x >= Math.min(a.x, b.x) - 6 && x <= Math.max(a.x, b.x) + 6 && y >= Math.min(a.y, b.y) - 6 && y <= Math.max(a.y, b.y) + 6) return i;
     if (it.type === 'fib' && x >= Math.min(a.x, b.x) - 6 && x <= Math.max(Math.max(a.x, b.x), pw)) {
-      for (const lv of FIB) { const yy = pToY(it.pts[1].p + (it.pts[0].p - it.pts[1].p) * lv); if (yy != null && Math.abs(y - yy) < 8) return i; }
+      for (const lv of FIB) { const yy = pToY(it.pts[1].p + (it.pts[0].p - it.pts[1].p) * lv); if (yy != null && Math.abs(y - yy) < tol) return i; }
     }
   }
   return -1;
 }
 chart.subscribeClick(p => {
   if (DRAW.tool || !p || !p.point) return;
-  const i = hitTest(p.point.x, p.point.y);
+  const i = hitTest(p.point.x, p.point.y, 18);
   if (i !== DRAW.sel) { DRAW.sel = i; drawUi(); dcv.dataset.dirty = 1; }
 });
 
@@ -2535,6 +2604,9 @@ function drawUi() {
   dbar.querySelector('.dtog').classList.toggle('has', DRAW.items.length > 0);
   dbar.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === DRAW.tool));
   dbar.querySelector('.ddel').hidden = DRAW.sel < 0;
+  // 고른 작도가 있으면 캔버스가 손가락을 받아서 끌어 고칠 수 있음(빈 곳을 누르면 선택이 풀리고 차트가 다시 움직임)
+  dcv.classList.toggle('active', !!DRAW.tool || DRAW.sel >= 0);
+  dcv.classList.toggle('editing', !DRAW.tool && DRAW.sel >= 0);
 }
 dbar.addEventListener('click', async e => {
   const b = e.target.closest('button[data-d]');

@@ -343,3 +343,10 @@ body.on-chart .chartwrap{padding-bottom:0}
 .tog input{left:0;top:0}
 #indDlg[open]{display:flex;flex-direction:column;overflow:hidden}
 #indDlg .indlist{flex:1;min-height:0;overscroll-behavior:contain}
+.drawcv.editing{cursor:move}
+/* 아래 연결 상태: 점과 짧은 이름만 있는 얇은 한 줄 */
+.status{gap:14px;padding:3px 12px;flex-wrap:nowrap;border-top:1px solid var(--line)}
+.status .chip{background:none;border:0;padding:0;min-height:20px;font-size:11px;gap:5px}
+.status .chip i{width:7px;height:7px}
+.status .chip b{font-weight:600;color:var(--mut)}
+.status .chip.st-retry b,.status .chip.st-offline b{color:#ff8a3d}
