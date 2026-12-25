@@ -332,3 +332,9 @@ body.on-chart .chartwrap{padding-bottom:0}
 .ava{position:relative;overflow:hidden}
 .ava .logo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff;border-radius:50%;opacity:0;transition:opacity .15s}
 .ava .logo.ok{opacity:1}
+/* My Cloud SR 세부 옵션 */
+.indsub{padding:2px 16px 10px 28px;border-bottom:1px solid var(--line)}
+.indsub label{display:flex;gap:10px;align-items:flex-start;padding:7px 0}
+.indsub input{margin-top:3px;accent-color:var(--acc);width:18px;height:18px;flex:none}
+.indsub b{display:block;font-size:14px}
+.indsub small{display:block;color:var(--mut);font-size:12px}

@@ -1047,7 +1047,7 @@ function setMarks(data) {
     if (t === 'L') return { time, position: 'belowBar', color: '#7cfc00', shape: 'arrowUp', size: 1.2 };
     if (t === 'S') return { time, position: 'aboveBar', color: '#ff4fd8', shape: 'arrowDown', size: 1.2 };
     return { time, position: t === 'bu' ? 'aboveBar' : 'belowBar', color: 'rgba(160,166,178,.8)', shape: 'circle', size: 0.4 };
-  }) : [];
+  }).filter(m => m.shape !== 'circle' || csrOpt('breaks')) : [];
   markersApi.setMarkers(m);
   state.markN = state.candles.length;
 }
@@ -1057,6 +1057,26 @@ const volBar = c => ({ time: c.time, value: c.volume, color: c.close >= c.open ?
 let indSeries = [];
 let volS = null;
 
+// My Cloud SR 표시 옵션(기본: 구름 칠하기·큰 추세·신호·진행 중 거래의 손절/목표만)
+const CSR_OPTS = [
+  ['fill', '구름 칠하기', '빠른·느린 구름선 사이를 칠함(위면 초록, 아래면 빨강)', true],
+  ['big', '큰 추세선', '노란 선. 신호 방향을 거르는 기준', true],
+  ['risk', '손절·목표선', '진행 중인 거래가 있을 때만 주황·하늘 점선', true],
+  ['sr', '지지·저항 계단선', '최근 고점·저점(10봉 확정). 신호 계산엔 그대로 쓰임', false],
+  ['breaks', '돌파 표시', '지지·저항이 뚫린 자리의 회색 점', false],
+];
+function csrOpt(k) {
+  let o = {};
+  try { o = JSON.parse(store.get('csrOpt', '{}')) || {}; } catch {}
+  return k in o ? !!o[k] : CSR_OPTS.find(x => x[0] === k)[3];
+}
+function setCsrOpt(k, v) {
+  let o = {};
+  try { o = JSON.parse(store.get('csrOpt', '{}')) || {}; } catch {}
+  o[k] = v;
+  store.set('csrOpt', JSON.stringify(o));
+}
+const CSR_KEY_OPT = { eBig: 'big', res: 'sr', sup: 'sr', stp: 'risk', tgt: 'risk' };
 function buildIndicators() {
   indSeries.forEach(x => chart.removeSeries(x.series));
   indSeries = [];
@@ -1082,6 +1102,7 @@ function buildIndicators() {
       indSeries.push({ id: d.id, key: sp.hist, series: s, kind: 'hist' });
     }
     for (const [key, o] of Object.entries(sp.lines)) {
+      if (d.id === 'csr' && CSR_KEY_OPT[key] && !csrOpt(CSR_KEY_OPT[key])) continue;
       const s = chart.addSeries(LC.LineSeries, {
         color: o.color, lineWidth: o.lineWidth || 1, lineStyle: o.lineStyle || 0, title: o.title || '',
         lineVisible: !o.dots, pointMarkersVisible: !!o.dots, pointMarkersRadius: 1.6, lineType: o.steps ? 1 : 0,
@@ -1125,12 +1146,21 @@ function gapLine(arr, cs = state.candles) {
   }
   return out;
 }
+// 손절·목표선은 지금 진행 중인 거래(마지막 봉까지 이어지는 구간)만 남김
+function openOnly(arr) {
+  const n = arr.length;
+  if (!n || arr[n - 1] == null) return arr.map(() => null);
+  let s = n - 1;
+  while (s > 0 && arr[s - 1] != null) s--;
+  return arr.map((v, i) => (i >= s ? v : null));
+}
 function drawAll() {
   candleS.setData(state.candles);
   if (volS) volS.setData(state.candles.map(volBar));
   const data = indData();
   for (const x of indSeries) {
-    const arr = data[x.id][x.key];
+    let arr = data[x.id][x.key];
+    if (x.id === 'csr' && (x.key === 'stp' || x.key === 'tgt')) arr = openOnly(arr);
     const pts = [];
     if (x.breaks) pts.push(...gapLine(arr));
     else state.candles.forEach((c, i) => { if (arr[i] != null) pts.push(point(c, arr[i], x.kind)); });
@@ -1207,16 +1237,18 @@ function renderIndList() {
       <span><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></span>
       <input type="checkbox" id="ind-${d.id}" data-ind="${d.id}" ${d.on ? 'checked' : ''}>
       <span class="sw" aria-hidden="true"></span>
-    </label></li>`).join('');
+    </label></li>` + (d.id === 'csr' && d.on ? `<li class="indsub">${CSR_OPTS.map(([k, name, desc]) => `
+      <label><input type="checkbox" data-csr="${k}" ${csrOpt(k) ? 'checked' : ''}><span><b>${name}</b><small>${desc}</small></span></label>`).join('')}</li>` : '')).join('');
 }
 $('indBtn').addEventListener('click', () => { renderIndList(); $('indDlg').showModal(); });
 $('indList').addEventListener('change', e => {
+  if (e.target.dataset.csr) { setCsrOpt(e.target.dataset.csr, e.target.checked); buildIndicators(); dcvDirty(); return; }
   const id = e.target.dataset.ind;
   if (!id) return;
   IND.find(d => d.id === id).on = e.target.checked;
   saveInd();
   buildIndicators();
-  if (id === 'csr' && e.target.checked) ensureHistory();
+  if (id === 'csr') { renderIndList(); dcvDirty(); if (e.target.checked) ensureHistory(); }
 });
 
 // ---------- 캔들 ----------
@@ -2062,6 +2094,7 @@ function mBuild(o) {
   for (const d of IND) {
     if (!d.on || d.pane !== 'main' || !SPEC[d.id]) continue;
     for (const [key, ln] of Object.entries(SPEC[d.id].lines)) {
+      if (d.id === 'csr' && CSR_KEY_OPT[key] && !csrOpt(CSR_KEY_OPT[key])) continue;
       const s = o.chart.addSeries(LC.LineSeries, {
         color: ln.color, lineWidth: ln.lineWidth || 1, lineStyle: ln.lineStyle || 0, lineType: ln.steps ? 1 : 0,
         lineVisible: !ln.dots, pointMarkersVisible: !!ln.dots, pointMarkersRadius: 1.6,
@@ -2373,15 +2406,35 @@ function drawRender() {
   dctx.clearRect(0, 0, w, h);
   dctx.save();
   dctx.beginPath(); dctx.rect(0, 0, pw, ph); dctx.clip();
+  drawCloud();
   DRAW.items.forEach((it, i) => drawItem(it, i === DRAW.sel));
   if (DRAW.tool && DRAW.pts.length && DRAW.cur) drawItem({ type: DRAW.tool, pts: [DRAW.pts[0], DRAW.cur] }, true);
   dctx.restore();
 }
 // 차트가 움직이면 다시 그림(가격 축 자동 맞춤엔 이벤트가 없어 화면에 보일 때 매 프레임 확인)
 (function loop() {
-  if (!$('vChart').hidden && (DRAW.items.length || DRAW.tool || dcv.dataset.dirty)) { drawRender(); delete dcv.dataset.dirty; }
+  if (!$('vChart').hidden && (DRAW.items.length || DRAW.tool || dcv.dataset.dirty || cloudOn())) { drawRender(); delete dcv.dataset.dirty; }
   requestAnimationFrame(loop);
 })();
+
+// My Cloud SR 구름: 빠른선과 느린선 사이를 칠함(차트 라이브러리엔 두 선 사이 칠하기가 없어 여기서 그림)
+function cloudOn() { return isOn('csr') && csrOpt('fill') && state.lastInd && state.lastInd.csr; }
+function dcvDirty() { dcv.dataset.dirty = 1; }
+function drawCloud() {
+  if (!cloudOn()) return;
+  const { eFast, eSlow } = state.lastInd.csr, cs = state.candles, ts = chart.timeScale(), r = ts.getVisibleLogicalRange();
+  if (!r) return;
+  const from = Math.max(1, Math.floor(r.from) - 1), to = Math.min(cs.length - 1, Math.ceil(r.to) + 1);
+  for (let i = from; i <= to; i++) {
+    const a1 = eFast[i - 1], b1 = eSlow[i - 1], a2 = eFast[i], b2 = eSlow[i];
+    if (a1 == null || b1 == null || a2 == null || b2 == null) continue;
+    const x1 = ts.logicalToCoordinate(i - 1), x2 = ts.logicalToCoordinate(i);
+    const ya1 = pToY(a1), yb1 = pToY(b1), ya2 = pToY(a2), yb2 = pToY(b2);
+    if (x1 == null || x2 == null || ya1 == null || yb1 == null || ya2 == null || yb2 == null) continue;
+    dctx.fillStyle = a2 >= b2 ? 'rgba(46,204,113,.16)' : 'rgba(240,69,79,.16)';
+    dctx.beginPath(); dctx.moveTo(x1, ya1); dctx.lineTo(x2, ya2); dctx.lineTo(x2, yb2); dctx.lineTo(x1, yb1); dctx.closePath(); dctx.fill();
+  }
+}
 
 // ----- 그리기 조작 -----
 function setTool(tool) {
