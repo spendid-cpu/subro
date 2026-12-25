@@ -402,3 +402,8 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 .plabel .ztag::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .plabel .ztag.hi{color:#ff6b74}
 .plabel .ztag.lo{color:#3ee08a}
+/* 과매수·과매도: 글자 없이 깜빡이는 색 점만(빨강=과매수, 초록=과매도) */
+.plabel .ztag{font-size:0;gap:0;margin-left:6px}
+.plabel .ztag::before{width:8px;height:8px;box-shadow:0 0 0 0 currentColor;animation:zpulse 1.6s ease-out infinite}
+@keyframes zpulse{0%{box-shadow:0 0 0 0 currentColor}70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}
+@media (prefers-reduced-motion:reduce){.plabel .ztag::before{animation:none}}
