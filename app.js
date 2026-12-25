@@ -1187,7 +1187,12 @@ function buildIndicators() {
     }
     if (sp.levels) {
       const s0 = indSeries.find(x => x.id === d.id).series;
-      (typeof sp.levels === 'function' ? sp.levels() : sp.levels).forEach(v => s0.createPriceLine({ price: v, color: '#4a5260', lineWidth: 1, lineStyle: 2, axisLabelVisible: false }));
+      const lv = typeof sp.levels === 'function' ? sp.levels() : sp.levels;
+      if (ZONE_KEY[d.id] && lv.length === 2) {
+        // 과매수(위)·과매도(아래) 기준선은 색으로, 선이 넘어간 부분은 칠해서 닿았는지 바로 보이게
+        lv.forEach((v, j) => s0.createPriceLine({ price: v, color: j ? ZONE_C.lo : ZONE_C.hi, lineWidth: 1, lineStyle: 2, axisLabelVisible: false }));
+        for (const s of zoneSeries(chart, p, lv, sp.fixed)) indSeries.push({ id: d.id, key: ZONE_KEY[d.id], series: s, kind: 'line' });
+      } else lv.forEach(v => s0.createPriceLine({ price: v, color: '#4a5260', lineWidth: 1, lineStyle: 2, axisLabelVisible: false }));
     }
   }
   // 위쪽 캔들 창을 크게, 지표 창은 작게
@@ -1251,6 +1256,7 @@ function drawAll() {
   setMarks(data);
   state.lastInd = data;
   legend();
+  zoneTags(data);
 }
 function updateLast(c) {
   candleS.update(c);
@@ -1265,6 +1271,7 @@ function updateLast(c) {
   // 새 봉이 생기면 직전 봉이 닫힌 것이라 신호를 다시 계산(지지·저항·손절선도 과거 값이 바뀔 수 있어 전부 다시 그림)
   if (data.csr && state.candles.length !== state.markN) { drawAll(); return; }
   state.lastInd = data;
+  zoneTags(data);
 }
 function setPriceFormat(p) {
   const d = pdec(state.market, p);
@@ -1379,13 +1386,14 @@ function placeGrips() {
       const id = paneIdOf(i), txt = paneLabel(id);
       if (txt) {
         const l = document.createElement('div');
-        l.className = 'plabel'; l.style.top = (ly + 3) + 'px'; l.style.left = ($('chart').offsetLeft + 6) + 'px';
-        l.textContent = txt;
+        l.className = 'plabel'; l.dataset.id = id; l.style.top = (ly + 3) + 'px'; l.style.left = ($('chart').offsetLeft + 6) + 'px';
+        l.innerHTML = `${esc(txt)}<em class="ztag"></em>`;
         gripBox.appendChild(l);
       }
     }
     ly += pn.getHeight() + (i ? 1 : 1);
   });
+  zoneTags();
   for (let i = 0; i < panes.length - 1; i++) {
     y += panes[i].getHeight() + (i ? 1 : 0);
     const g = document.createElement('div');
@@ -1441,6 +1449,37 @@ function paneLabel(id) {
   if (!PANE_NAME[id]) return '';
   const nums = (IP[id] || []).filter(x => !['hi', 'lo', 'lv'].includes(x[0])).map(x => pv(id, x[0]));
   return [PANE_NAME[id], ...nums].join(' ') + (PANE_TAG[id] ? ' · ' + PANE_TAG[id] : '');
+}
+
+// ---------- 과매수·과매도 구간 칠하기 ----------
+const ZONE_KEY = { rsi: 'r', srsi: 'K', srsi2: 'K', srsi3: 'K', stoch: 'K', mfi: 'v', willr: 'v', cci: 'v' };
+const ZONE_C = { hi: 'rgba(240,69,79,.9)', lo: 'rgba(46,204,113,.9)' };
+// 기준선 위로 넘어간 부분은 빨강, 아래로 넘어간 부분은 초록(값은 %K처럼 빠른 선 기준)
+function zoneSeries(ch, pane, lv, fixed) {
+  const [hi, lo] = lv[0] > lv[1] ? lv : [lv[1], lv[0]];
+  const common = {
+    lineWidth: 1, lineVisible: false, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+    topLineColor: 'transparent', bottomLineColor: 'transparent',
+    autoscaleInfoProvider: fixed ? () => ({ priceRange: { minValue: fixed[0], maxValue: fixed[1] } }) : () => null,
+  };
+  return [
+    ch.addSeries(LC.BaselineSeries, { ...common, baseValue: { type: 'price', price: hi }, topFillColor1: 'rgba(240,69,79,.75)', topFillColor2: 'rgba(240,69,79,.5)', bottomFillColor1: 'transparent', bottomFillColor2: 'transparent' }, pane),
+    ch.addSeries(LC.BaselineSeries, { ...common, baseValue: { type: 'price', price: lo }, topFillColor1: 'transparent', topFillColor2: 'transparent', bottomFillColor1: 'rgba(46,204,113,.5)', bottomFillColor2: 'rgba(46,204,113,.75)' }, pane),
+  ];
+}
+
+// 지금 값이 기준선에 닿았으면 창 이름 옆에 과매수·과매도 표시
+function zoneTags(data = state.lastInd) {
+  if (!data) return;
+  for (const l of gripBox.querySelectorAll('.plabel')) {
+    const id = l.dataset.id, k = ZONE_KEY[id], t = l.querySelector('.ztag');
+    if (!t) continue;
+    const arr = k && data[id] && data[id][k], v = arr ? arr[arr.length - 1] : null;
+    const lv = k && typeof SPEC[id].levels === 'function' ? SPEC[id].levels() : null;
+    let s = '', c = '';
+    if (v != null && lv) { const hi = Math.max(...lv), lo = Math.min(...lv); if (v >= hi) { s = '과매수'; c = 'hi'; } else if (v <= lo) { s = '과매도'; c = 'lo'; } }
+    t.textContent = s; t.className = 'ztag ' + c;
+  }
 }
 // ---------- 캔들 ----------
 // 한 번 본 차트는 기기에 저장해 두고, 다시 열 때 먼저 보여 준 뒤 최신 봉으로 바꿈
@@ -2367,7 +2406,12 @@ function mBuild(o) {
       first = first || s;
       o.ind.push({ id: d.id, key, series: s });
     }
-    if (sp.levels && first) (typeof sp.levels === 'function' ? sp.levels() : sp.levels).forEach(v => first.createPriceLine({ price: v, color: '#4a5260', lineWidth: 1, lineStyle: 2, axisLabelVisible: false }));
+    if (sp.levels && first) {
+      const lv = typeof sp.levels === 'function' ? sp.levels() : sp.levels;
+      const zone = ZONE_KEY[d.id] && lv.length === 2;
+      lv.forEach((v, j) => first.createPriceLine({ price: v, color: zone ? (j ? ZONE_C.lo : ZONE_C.hi) : '#4a5260', lineWidth: 1, lineStyle: 2, axisLabelVisible: false }));
+      if (zone) for (const s of zoneSeries(o.chart, pane, lv, sp.fixed)) o.ind.push({ id: d.id, key: ZONE_KEY[d.id], series: s });
+    }
   }
   // 남은 빈 창 정리 후 높이: 아래 창 하나당 카드가 그만큼 길어짐
   while (o.chart.panes().length > pane + 1) o.chart.removePane(o.chart.panes().length - 1);
@@ -3204,7 +3248,7 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 33';
+$('ver').textContent = '버전 34';
 // 테스트용: 화면 상태 읽기
 window.SUBRO_DEBUG = { state, chart, M };
 }

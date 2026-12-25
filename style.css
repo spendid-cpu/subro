@@ -393,3 +393,7 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 .tfpick input{accent-color:var(--acc)}
 .tfdlg .hint2{padding:0 16px 14px;margin:0}
 .tfdlg .dlghead{display:flex;justify-content:space-between;align-items:center;padding:14px 16px 0}
+.plabel .ztag{font-style:normal;margin-left:6px;padding:0 5px;border-radius:3px;font-weight:800}
+.plabel .ztag:empty{display:none}
+.plabel .ztag.hi{background:#f0454f;color:#fff}
+.plabel .ztag.lo{background:#2ecc71;color:#0d1a12}
