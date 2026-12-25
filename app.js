@@ -366,14 +366,14 @@ function priceCell(code) {
   const t = state.tickers[code];
   if (!t) return '<div class="px"><b>-</b><small class="flat">&nbsp;</small></div>';
   const c = cls(t.rate);
-  return `<div class="px"><b class="${c}">${fmtP(code, t.price)}</b><small class="${c}"><span>${signedP(code, t.change, t.price)}</span><span>${pct(t.rate)}</span></small></div>`;
+  return `<div class="px"><b class="${c}">${fmtP(code, t.price)}</b><small class="${c}"><span class="chgamt">${signedP(code, t.change, t.price)}</span><span>${pct(t.rate)}</span></small>${extraLine(code)}</div>`;
 }
 function nameCell(code) {
   const main = exOf(code) === 'binance'
     ? esc(labelOf(code))
     : `${esc(labelOf(code))}<span class="flat q"> /KRW</span>`;
   const sub = exOf(code) === 'binance' ? `${esc(nameOf(code))} · 바이낸스` : esc(nameOf(code));
-  return `<span class="nm"><b>${main}${exBadge(code)}</b><small>${sub}</small></span>`;
+  return `<span class="nm"><b>${main}${exBadge(code)}</b><small>${sub}</small><span class="bdg">${badgeHtml(code)}</span></span>`;
 }
 
 function renderWatch() {
@@ -398,7 +398,7 @@ function renderWatch() {
         <button class="row" data-act="open" data-code="${esc(code)}">
           ${avatar(code)}
           ${nameCell(code)}
-          ${state.editing ? '' : priceCell(code)}
+          ${state.editing ? '' : sparkCell(code) + priceCell(code)}
         </button>${right}
       </div>
     </li>`;
@@ -413,6 +413,10 @@ function updateRow(code, prev) {
   const old = li.querySelector('.px');
   if (!old) return;
   old.outerHTML = priceCell(code);
+  const sp = li.querySelector('.spark');
+  if (sp) sp.outerHTML = sparkCell(code);
+  const bd = li.querySelector('.bdg');
+  if (bd) bd.innerHTML = badgeHtml(code);
   const t = state.tickers[code];
   if (prev && prev.price !== t.price) {
     const b = li.querySelector('.px b');
@@ -1376,6 +1380,7 @@ async function prefetchFavs() {
         if (tf !== state.tf) break;
         ccSave(key, rows.map(c => ({ time: c.t + shift(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume })));
         prefetched.set(key, Date.now());
+        updateRow(code);
       } catch {}
       await sleep(120);
     }
@@ -1385,7 +1390,7 @@ setInterval(() => { if (!$('vWatch').hidden) prefetchFavs(); }, 120000);
 
 // ---------- 실시간(WebSocket) ----------
 // 거래소마다 소켓 하나: 지금 폴더의 종목과 보고 있는 종목의 시세, 보고 있는 종목의 체결(업비트) 또는 봉(바이낸스)
-const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : [])])].filter(c => exOf(c) === ex);
+const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : []), ...(ex === 'upbit' && rowOpt('kimp') && favs().some(c => exOf(c) === 'upbit') ? ['KRW-USDT'] : [])])].filter(c => exOf(c) === ex);
 const sockets = {
   upbit: {
     url: () => (watched('upbit').length ? UPBIT_WS : null),
@@ -1738,6 +1743,11 @@ async function testProxy(base) {
 }
 $('settings').addEventListener('click', openSettings);
 $('setClose').addEventListener('click', () => $('setDlg').close());
+// 관심종목 줄 표시 항목
+document.querySelectorAll('#rowOpts input[data-opt]').forEach(i => {
+  i.checked = rowOpt(i.dataset.opt);
+  i.addEventListener('change', () => { setRowOpt(i.dataset.opt, i.checked); renderWatch(); loadPremium(); resubscribe(); });
+});
 $('proxySave').addEventListener('click', async () => {
   const v = $('proxyIn').value.trim().replace(/\/+$/, '');
   const msg = $('proxyMsg');
@@ -1758,6 +1768,103 @@ $('proxySave').addEventListener('click', async () => {
   store.set('proxy', v);
   renderStatus();
 });
+
+// ---------- 관심종목 줄에 더 보여 주기: 미니 차트, 거래대금, 김프·펀딩비, 신호 뱃지 ----------
+// 설정에서 하나씩 켜고 끌 수 있음(기본은 모두 켜짐)
+function rowOpt(k) {
+  let o = {};
+  try { o = JSON.parse(store.get('rowOpts', '{}')) || {}; } catch {}
+  return o[k] !== false;
+}
+function setRowOpt(k, v) {
+  let o = {};
+  try { o = JSON.parse(store.get('rowOpts', '{}')) || {}; } catch {}
+  o[k] = v;
+  store.set('rowOpts', JSON.stringify(o));
+}
+
+// 기기에 저장된(미리 받아 둔) 봉: 지금 차트 간격 기준
+function rowCandles(code) {
+  if (code === state.market && state.candles.length) return state.candles;
+  return ccLoad(`cc:${code}|${state.tf.id}`);
+}
+
+// 미니 차트: 최근 60봉 종가 + 지금 가격
+function sparkCell(code) {
+  if (!rowOpt('spark')) return '';
+  const cs = rowCandles(code);
+  if (!cs || cs.length < 5) return '<span class="spark" aria-hidden="true"></span>';
+  const v = cs.slice(-60).map(c => c.close);
+  const t = state.tickers[code];
+  if (t && t.price) v[v.length - 1] = t.price;
+  const W = 56, H = 26, lo = Math.min(...v), hi = Math.max(...v), r = hi - lo || 1;
+  const pts = v.map((y, i) => `${(i / (v.length - 1) * W).toFixed(1)},${(H - 2 - (y - lo) / r * (H - 4)).toFixed(1)}`).join(' ');
+  const col = v[v.length - 1] >= v[0] ? UP : DOWN;
+  return `<span class="spark" aria-hidden="true"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="1.5" stroke-linejoin="round"/></svg></span>`;
+}
+
+// 신호 뱃지(봉이 닫힌 것만 봄): My Cloud SR 최근 신호, RSI 과매수·과매도, 거래량 급증
+const sigCache = new Map(); // code → { key, html }
+function badgeHtml(code) {
+  if (!rowOpt('badge')) return '';
+  const cs = rowCandles(code);
+  if (!cs || cs.length < 30) return '';
+  const key = state.tf.id + ':' + cs.length + ':' + cs[cs.length - 1].time;
+  const hit = sigCache.get(code);
+  if (hit && hit.key === key) return hit.html;
+  const done = cs.slice(0, -1), n = done.length, out = [];
+  try {
+    const r = cloudSR(done), last = r.marks.filter(m => m.t === 'L' || m.t === 'S').pop();
+    if (last && last.i >= n - 3) out.push(last.t === 'L' ? '<i class="bd long">▲롱</i>' : '<i class="bd short">▼숏</i>');
+  } catch {}
+  const rs = rsi(done.map(c => c.close), 14)[n - 1];
+  if (rs != null && rs <= 30) out.push(`<i class="bd low">RSI ${Math.round(rs)}</i>`);
+  else if (rs != null && rs >= 70) out.push(`<i class="bd high">RSI ${Math.round(rs)}</i>`);
+  if (n > 21) {
+    const avg = done.slice(n - 21, n - 1).reduce((s, c) => s + c.volume, 0) / 20, k = avg ? done[n - 1].volume / avg : 0;
+    if (k >= 3) out.push(`<i class="bd vol">거래량×${Math.floor(k)}</i>`);
+  }
+  const html = out.join('');
+  sigCache.set(code, { key, html });
+  return html;
+}
+
+// 바이낸스 선물 전체 표시가·펀딩비(요청 1번에 전 종목) → 바이낸스 줄은 펀딩비, 업비트 줄은 김프 계산에 씀
+const prem = { at: 0, map: {} };
+async function loadPremium() {
+  if (!(rowOpt('kimp') || rowOpt('turnover')) || !navigator.onLine) return;
+  if (Date.now() - prem.at < 50000) return;
+  prem.at = Date.now();
+  try {
+    const rows = await getJSON(`${BINANCE}/premiumIndex`);
+    const map = {};
+    for (const r of rows) map[r.symbol] = { mark: +r.markPrice, fund: +r.lastFundingRate };
+    prem.map = map;
+    favs().forEach(c => updateRow(c));
+  } catch { prem.at = 0; }
+}
+setInterval(() => { if (!$('vWatch').hidden && document.visibilityState === 'visible') loadPremium(); }, 60000);
+
+// 김프: 업비트 원화 가격 ÷ (바이낸스 달러 가격 × 업비트 USDT 원화 가격) − 1
+function kimpOf(code) {
+  const t = state.tickers[code], u = state.tickers['KRW-USDT'], p = prem.map[labelOf(code) + 'USDT'];
+  if (!t || !u || !p || !p.mark || !u.price) return null;
+  return t.price / (p.mark * u.price) - 1;
+}
+function extraLine(code) {
+  const t = state.tickers[code], parts = [];
+  if (rowOpt('turnover') && t && t.turnover) parts.push(`<span class="tv">${fmtTurnover(code, t.turnover)}</span>`);
+  if (rowOpt('kimp')) {
+    if (exOf(code) === 'binance') {
+      const p = prem.map[code.slice(3)];
+      if (p && Number.isFinite(p.fund)) parts.push(`<span class="${p.fund >= 0 ? 'up' : 'down'}" title="펀딩비">펀딩 ${(p.fund * 100).toFixed(3)}%</span>`);
+    } else if (code !== 'KRW-USDT') {
+      const k = kimpOf(code);
+      if (k != null && Math.abs(k) < 0.5) parts.push(`<span class="${k >= 0 ? 'up' : 'down'}" title="김치 프리미엄">김프 ${k >= 0 ? '+' : ''}${(k * 100).toFixed(1)}%</span>`);
+    }
+  }
+  return parts.length ? `<small class="ex">${parts.join('')}</small>` : '';
+}
 
 // ---------- 여러 차트: 종목마다 차트를 위아래로 쌓아 보기 ----------
 // 시간축과 십자선만 맞추고, 가격축·지표는 차트마다 따로(가격대가 달라도 각자 자동으로 맞춤)
@@ -2037,4 +2144,5 @@ if (allFavs().concat(state.market).some(c => exOf(c) === 'binance')) loadMarkets
 loadTickers([...favs(), state.market]);
 connect();
 setTimeout(prefetchFavs, 1500);
+loadPremium();
 }
