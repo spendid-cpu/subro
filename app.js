@@ -1338,7 +1338,10 @@ $('install').addEventListener('click', async () => {
 // 브라우저로 열었을 때만 설치 안내 띠를 보여 줌
 // 닫으면 3일 동안 숨겼다가 다시 보여 줌(설정 창에서는 언제든 설치 가능)
 const barOff = +store.get('installBarOff', '0') || 0;
-$('installBar').hidden = standalone || Date.now() - barOff < 3 * 86400e3;
+// 설치한 앱으로 한 번이라도 열었거나 설치를 마쳤으면, 브라우저로 열어도 안내 띠를 숨김
+if (standalone) store.set('installed', '1');
+addEventListener('appinstalled', () => { store.set('installed', '1'); $('installBar').hidden = true; $('install').hidden = true; });
+$('installBar').hidden = standalone || store.get('installed', '') === '1' || Date.now() - barOff < 3 * 86400e3;
 $('installBarClose').addEventListener('click', () => { store.set('installBarOff', String(Date.now())); $('installBar').hidden = true; });
 $('setInstall').hidden = standalone;
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
