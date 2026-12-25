@@ -397,3 +397,8 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 .plabel .ztag:empty{display:none}
 .plabel .ztag.hi{background:#f0454f;color:#fff}
 .plabel .ztag.lo{background:#2ecc71;color:#0d1a12}
+/* 과매수·과매도 표시는 작게: 색 점 + 작은 글자 */
+.plabel .ztag{margin-left:5px;padding:0;background:none !important;font-size:10px;font-weight:600;display:inline-flex;align-items:center;gap:3px}
+.plabel .ztag::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.plabel .ztag.hi{color:#ff6b74}
+.plabel .ztag.lo{color:#3ee08a}
