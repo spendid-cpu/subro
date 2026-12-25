@@ -257,8 +257,25 @@ function avatar(code) {
   const s = baseOf(code).replace(/^1000+/, '');
   let h = 0;
   for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360;
-  return `<span class="ava" style="background:hsl(${h} 55% 42%)" aria-hidden="true">${esc(s.slice(0, 3))}</span>`;
+  const src = logoSrc(s);
+  return `<span class="ava" style="background:hsl(${h} 55% 42%)" aria-hidden="true">${esc(s.slice(0, 3))}${src ? `<img class="logo" alt="" loading="lazy" decoding="async" data-sym="${esc(s)}" src="${esc(src)}">` : ''}</span>`;
 }
+// 코인 로고: 업비트 로고 → 공개 아이콘 모음(jsDelivr) 순서로 시도, 둘 다 없으면 글자 동그라미 그대로
+const LOGO_SRC = [s => `https://static.upbit.com/logos/${encodeURIComponent(s)}.png`, s => `https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/128/color/${encodeURIComponent(s.toLowerCase())}.png`];
+// 실패 기록은 일주일 지나면 지움(새로 생긴 로고를 다시 시도)
+const logoStep = (() => { try { const v = JSON.parse(localStorage.getItem('logoStep') || '{}'); return Date.now() - (v._at || 0) < 7 * 864e5 ? v : { _at: Date.now() }; } catch { return { _at: Date.now() }; } })();
+function logoSrc(s) { const k = logoStep[s] || 0; return k < LOGO_SRC.length ? LOGO_SRC[k](s) : null; }
+document.addEventListener('error', e => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.classList.contains('logo')) return;
+  const s = img.dataset.sym;
+  if (!navigator.onLine) { img.remove(); return; } // 오프라인 실패는 기록하지 않음
+  logoStep[s] = (logoStep[s] || 0) + 1;
+  try { localStorage.setItem('logoStep', JSON.stringify(logoStep)); } catch {}
+  const next = logoSrc(s);
+  if (next) img.src = next; else img.remove();
+}, true);
+document.addEventListener('load', e => { if (e.target instanceof HTMLImageElement && e.target.classList.contains('logo')) e.target.classList.add('ok'); }, true);
 const exBadge = code => (exOf(code) === 'binance' ? '<span class="exb bn">선물</span>' : '');
 
 // ---------- 확인·입력 창 ----------
