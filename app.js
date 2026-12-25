@@ -1885,6 +1885,19 @@ function mScheduleDraw(o) {
   o.timer = setTimeout(() => { o.timer = null; mDraw(o); }, 1000);
 }
 
+// 거래가 없던 시간(업비트는 그 봉을 빼고 줌)을 직전 종가의 평평한 봉으로 채움
+// → 차트마다 같은 시각이 같은 칸에 놓여서 시간축 동기화가 어긋나지 않음
+function mFill(cs, sec) {
+  if (!sec || cs.length < 2) return cs;
+  const out = [cs[0]];
+  for (let i = 1; i < cs.length; i++) {
+    const prev = out[out.length - 1];
+    let t = prev.time + sec, k = 0;
+    while (t < cs[i].time && k++ < 500) { out.push({ time: t, open: prev.close, high: prev.close, low: prev.close, close: prev.close, volume: 0 }); t += sec; }
+    out.push(cs[i]);
+  }
+  return out;
+}
 async function mLoad(o) {
   const msg = o.el.querySelector('.mmsg');
   msg.hidden = false;
@@ -1895,7 +1908,7 @@ async function mLoad(o) {
       onWait: until => { msg.textContent = `업비트 요청 제한 때문에 ${Math.max(1, Math.ceil((until - Date.now()) / 1000))}초 뒤에 불러와요`; },
     });
     if (tf !== state.tf || !M.charts.has(o.code)) return;
-    o.cs = rows.map(c => ({ time: c.t + shift(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }));
+    o.cs = mFill(rows.map(c => ({ time: c.t + shift(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume })), tf.sec);
     o.tf = tf.id;
     o.loadedAt = Date.now();
     mDraw(o);
@@ -1935,7 +1948,11 @@ function mTicker(t) {
   if (time < last.time) return;
   let c;
   if (time === last.time) { c = last; c.high = Math.max(c.high, t.price); c.low = Math.min(c.low, t.price); c.close = t.price; }
-  else { c = { time, open: last.close, high: Math.max(last.close, t.price), low: Math.min(last.close, t.price), close: t.price, volume: 0 }; o.cs.push(c); }
+  else {
+    const sec = state.tf.sec;
+    for (let g = last.time + sec; sec && g < time; g += sec) { const f = { time: g, open: last.close, high: last.close, low: last.close, close: last.close, volume: 0 }; o.cs.push(f); o.candleS.update(f); }
+    c = { time, open: last.close, high: Math.max(last.close, t.price), low: Math.min(last.close, t.price), close: t.price, volume: 0 }; o.cs.push(c);
+  }
   o.candleS.update(c);
   mScheduleDraw(o);
 }
