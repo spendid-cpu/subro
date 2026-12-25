@@ -43,3 +43,5 @@ GitHub Pages: 저장소 Settings → Pages → Source를 `Deploy from a branch`,
 ## 업비트 요청 제한
 
 업비트는 웹 브라우저에서 보낸 REST 요청을 10초에 1번 정도만 받아 줘요. 그래서 종목 이름은 `data/upbit-markets.json`에 넣어 두고, 현재가는 실시간 연결로 받고, 캔들만 10.5초 간격 대기열로 요청해요. 한 번 본 차트는 기기에 저장돼 다시 열면 바로 보여요.
+
+Cloudflare 중계 서버를 쓰면 이 제한이 없어져요. 만드는 방법은 [worker/README.md](worker/README.md)에 있어요.

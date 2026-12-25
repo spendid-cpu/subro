@@ -1,0 +1,70 @@
+// SUBRO 업비트 중계 서버 (Cloudflare Worker)
+// 업비트는 브라우저 요청(Origin 헤더 포함)을 10초에 1번만 받아 줘서, 이 Worker가 대신 요청하고 결과를 돌려줌.
+// 시세 조회용 공개 API 세 가지만 통과시키고, 허용한 사이트에서 온 요청만 받음.
+
+const UPSTREAM = 'https://api.upbit.com';
+
+// 이 사이트들에서 온 요청만 받음. 다른 곳에 앱을 올리면 여기에 주소를 추가
+const ALLOW_ORIGINS = [
+  'https://spendid-cpu.github.io',
+];
+const isLocal = o => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
+
+const ALLOW_PATHS = [
+  /^\/v1\/candles\/(minutes\/(1|3|5|10|15|30|60|240)|days|weeks|months)$/,
+  /^\/v1\/ticker$/,
+  /^\/v1\/market\/all$/,
+];
+
+// 같은 요청이 몰리면 잠깐 저장해 둔 응답을 돌려줌(초)
+function ttlOf(url) {
+  if (url.pathname === '/v1/market/all') return 3600;
+  if (url.searchParams.has('to')) return 300;   // 과거 봉은 바뀌지 않음
+  if (url.pathname === '/v1/ticker') return 1;
+  return 2;                                      // 최신 봉
+}
+
+const memo = new Map(); // 키 → { until, status, body }
+const MEMO_MAX = 300;
+
+export default {
+  async fetch(req, env, ctx) {
+    const origin = req.headers.get('Origin') || '';
+    const allowed = ALLOW_ORIGINS.includes(origin) || isLocal(origin);
+    const cors = {
+      'Access-Control-Allow-Origin': allowed ? origin : ALLOW_ORIGINS[0],
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Accept, Content-Type',
+      'Access-Control-Max-Age': '86400',
+      'Vary': 'Origin',
+    };
+    const reply = (body, status = 200, extra = {}) =>
+      new Response(body, { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...cors, ...extra } });
+
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    if (req.method !== 'GET') return reply('{"error":"method not allowed"}', 405);
+
+    const url = new URL(req.url);
+    if (url.pathname === '/' || url.pathname === '') return reply('{"ok":true,"name":"subro-proxy"}');
+    if (!allowed) return reply('{"error":"origin not allowed"}', 403);
+    if (!ALLOW_PATHS.some(r => r.test(url.pathname))) return reply('{"error":"not found"}', 404);
+
+    const key = url.pathname + url.search;
+    const now = Date.now();
+    const hit = memo.get(key);
+    if (hit && hit.until > now) return reply(hit.body, hit.status, { 'X-Subro-Cache': 'HIT' });
+
+    let res;
+    for (let i = 0; i < 3; i++) {
+      res = await fetch(UPSTREAM + key, { headers: { accept: 'application/json' } });
+      if (res.status !== 429) break;
+      await new Promise(r => setTimeout(r, 200 * (i + 1)));
+    }
+    const body = await res.text();
+    if (res.ok) {
+      if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
+      memo.set(key, { until: now + ttlOf(url) * 1000, status: res.status, body });
+    }
+    return reply(body, res.status, { 'Cache-Control': 'public, max-age=' + ttlOf(url), 'X-Subro-Cache': 'MISS' });
+  },
+};

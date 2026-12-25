@@ -2,6 +2,8 @@
 // 시세: 업비트 원화 현물(공개 API), 바이낸스 USDT 무기한 선물(공개 API). 둘 다 인증 없이 쓰는 시세 조회만 사용.
 {
 const UPBIT = 'https://api.upbit.com/v1';
+// Cloudflare 중계 서버 주소(설정 창에서 바꿀 수 있음). 비워 두면 업비트에 직접 요청
+const DEFAULT_PROXY = '';
 const UPBIT_WS = 'wss://api.upbit.com/websocket/v1';
 const BINANCE = 'https://fapi.binance.com/fapi/v1';
 const BINANCE_WS = 'wss://fstream.binance.com/stream?streams=';
@@ -64,11 +66,30 @@ async function getJSON(url) {
   return res.json();
 }
 
+// 중계 서버: 업비트 브라우저 한도(10초 1회)를 피함. 실패하면 이번 실행 동안은 직접 요청으로 돌아감
+let proxyBase = (store.get('proxy', '') || DEFAULT_PROXY).trim().replace(/\/+$/, '');
+let proxyDown = false;
+async function viaProxy(path) {
+  for (let i = 0; i < 3; i++) {
+    const res = await fetch(proxyBase + '/v1' + path, { headers: { accept: 'application/json' } });
+    if (res.ok) return res.json();
+    if (res.status !== 429 && res.status < 500) throw new Error('proxy HTTP ' + res.status);
+    await sleep(600 * (i + 1));
+  }
+  throw new Error('proxy busy');
+}
+
 // 업비트 REST 요청 대기열: 한 번에 하나씩, 10.5초 간격. 새로고침해도 간격을 지키려고 마지막 요청 시각을 저장.
 let upLast = +store.get('upLast', '0') || 0;
 let upChain = Promise.resolve();
 class Stale extends Error {}
-function upbitFetch(url, { stale = () => false, onWait = () => {} } = {}) {
+async function upbitFetch(path, opt = {}) {
+  if (proxyBase && !proxyDown) {
+    try { return await viaProxy(path); } catch { proxyDown = true; renderStatus(); }
+  }
+  return upbitDirect(UPBIT + path, opt);
+}
+function upbitDirect(url, { stale = () => false, onWait = () => {} } = {}) {
   const run = async () => {
     for (let attempt = 0; attempt < 4; attempt++) {
       if (stale()) throw new Stale();
@@ -133,7 +154,7 @@ const EX = {
     tickers: codes => upbitSnapshot(codes),
     norm: t => ({ code: t.code || t.market, price: t.trade_price, change: t.signed_change_price, rate: t.signed_change_rate, high: t.high_price, low: t.low_price, turnover: t.acc_trade_price_24h }),
     async candles(code, tf, before, opt) {
-      let url = `${UPBIT}/candles/${tf.upbit}?market=${encodeURIComponent(code)}&count=200`;
+      let url = `/candles/${tf.upbit}?market=${encodeURIComponent(code)}&count=200`;
       if (before) url += '&to=' + encodeURIComponent(new Date(before * 1000).toISOString().slice(0, 19) + 'Z');
       const rows = await upbitFetch(url, opt);
       return rows.map(r => ({ t: Date.parse(r.candle_date_time_utc + 'Z') / 1000, open: r.opening_price, high: r.high_price, low: r.low_price, close: r.trade_price, volume: r.candle_acc_trade_volume })).reverse();
@@ -268,6 +289,7 @@ function route() {
   const chart = location.hash === '#chart';
   $('vChart').hidden = !chart;
   $('vWatch').hidden = chart;
+  document.body.classList.toggle('on-chart', chart);
   $(chart ? 'tabChart' : 'tabWatch').setAttribute('aria-current', 'page');
   $(chart ? 'tabWatch' : 'tabChart').removeAttribute('aria-current');
   if (chart && !state.candles.length && !state.loading) loadCandles();
@@ -1128,11 +1150,26 @@ function renderStatus() {
     const title = S.st === 'live' ? '숫자는 거래소 시각과 받은 시각의 차이예요(휴대폰 시계 기준)' : '눌러서 지금 다시 연결';
     return `<button class="chip st-${S.st}" data-sock="${name}" title="${title}"><i aria-hidden="true"></i>${EX[name].label}<b>${detail}</b></button>`;
   });
+  if (proxyBase) chips.push(proxyDown
+    ? '<button class="chip st-retry" data-proxy="1" title="중계 서버에 연결하지 못해 업비트에 직접 요청하고 있어요"><i aria-hidden="true"></i>중계<b>끊김</b></button>'
+    : '<button class="chip st-live" data-proxy="1" title="업비트 차트를 Cloudflare 중계 서버로 받고 있어요"><i aria-hidden="true"></i>중계<b>사용 중</b></button>');
   const html = navigator.onLine ? chips.join('') : '<span class="chip st-offline"><i aria-hidden="true"></i>인터넷 연결이 끊겼어요</span>';
   if ($('status').innerHTML !== html) $('status').innerHTML = html;
+  // 차트 화면: 보고 있는 종목의 거래소 연결만 작은 점으로
+  const S = sockets[exOf(state.market)];
+  let mini = '';
+  if (!navigator.onLine) mini = '<span class="chip st-offline mini"><i></i><b>오프라인</b></span>';
+  else if (S.st !== 'idle') {
+    let t = ST_TEXT[S.st];
+    if (S.st === 'live' && S.lag != null && Date.now() - S.last <= 15000) t = (S.lag / 1000).toFixed(S.lag < 1000 ? 2 : 1) + '초';
+    else if (S.st === 'live') t = '실시간';
+    mini = `<span class="chip st-${S.st} mini" title="실시간 연결 상태"><i aria-hidden="true"></i><b>${t}</b></span>`;
+  }
+  if ($('liveMini').innerHTML !== mini) $('liveMini').innerHTML = mini;
 }
 setInterval(renderStatus, 1000);
 $('status').addEventListener('click', e => {
+  if (e.target.closest('button[data-proxy]')) { openSettings(); return; }
   const b = e.target.closest('button[data-sock]');
   if (!b) return;
   const S = sockets[b.dataset.sock];
@@ -1304,6 +1341,53 @@ $('installBarClose').addEventListener('click', () => { store.set('installBarOff'
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+
+// ---------- 왼쪽 위 지표 값 접기·펼치기 ----------
+function setLegendOpen(open) {
+  $('legBtn').setAttribute('aria-expanded', String(open));
+  $('legBtn').setAttribute('aria-label', open ? '지표 값 접기' : '지표 값 펼치기');
+  $('legend').hidden = !open;
+  store.set('legend', open ? '1' : '0');
+}
+setLegendOpen(store.get('legend', '1') !== '0');
+$('legBtn').addEventListener('click', () => setLegendOpen($('legend').hidden));
+
+// ---------- 설정: 중계 서버 ----------
+function openSettings() {
+  $('proxyIn').value = proxyBase;
+  $('proxyMsg').textContent = proxyBase ? (proxyDown ? '지금은 중계 서버에 연결하지 못해 직접 요청하고 있어요.' : '중계 서버를 쓰고 있어요.') : '비어 있으면 업비트에 직접 요청해요(10초에 1번).';
+  $('proxyMsg').className = 'pmsg';
+  $('setDlg').showModal();
+}
+async function testProxy(base) {
+  const res = await fetch(base + '/v1/candles/minutes/1?market=KRW-BTC&count=1', { headers: { accept: 'application/json' } });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const d = await res.json();
+  if (!Array.isArray(d) || !d[0]?.trade_price) throw new Error('응답 형식이 달라요');
+  return d[0].trade_price;
+}
+$('settings').addEventListener('click', openSettings);
+$('setClose').addEventListener('click', () => $('setDlg').close());
+$('proxySave').addEventListener('click', async () => {
+  const v = $('proxyIn').value.trim().replace(/\/+$/, '');
+  const msg = $('proxyMsg');
+  if (v && !/^https:\/\/[^\s/]+(\/[^\s]*)?$/.test(v)) { msg.textContent = 'https:// 로 시작하는 주소를 넣어 주세요.'; msg.className = 'pmsg bad'; return; }
+  if (v) {
+    msg.textContent = '연결을 확인하는 중…'; msg.className = 'pmsg';
+    try {
+      const p = await testProxy(v);
+      msg.textContent = `연결됐어요. 비트코인 ${fmt(p, 0)}원`; msg.className = 'pmsg ok';
+    } catch (e) {
+      msg.textContent = `중계 서버에 연결하지 못했어요 (${e.message}). 주소와 배포 상태를 확인해 주세요.`; msg.className = 'pmsg bad';
+      return;
+    }
+  } else {
+    msg.textContent = '중계 서버를 끄고 업비트에 직접 요청해요.'; msg.className = 'pmsg';
+  }
+  proxyBase = v; proxyDown = false;
+  store.set('proxy', v);
+  renderStatus();
+});
 
 // ---------- 시작 ----------
 renderTF();
