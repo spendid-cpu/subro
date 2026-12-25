@@ -1879,13 +1879,14 @@ function connectOne(name) {
   try { S.ws = new WebSocket(url); } catch { return retryOne(name); }
   S.ws.binaryType = 'blob';
   S.ws.onopen = () => {
-    S.tries = 0; S.st = 'live'; S.last = Date.now();
+    S.tries = 0; S.st = 'live'; S.last = S.raw = Date.now();
     S.hello(S.ws);
     S.streams = S.list ? S.list() : null;
     if (S.ping) S.pingT = setInterval(() => { try { S.ping(S.ws); } catch {} }, 60000);
     renderStatus();
   };
   S.ws.onmessage = async e => {
+    S.raw = Date.now(); // 무엇이든 받으면 살아 있는 연결
     let m;
     try { m = JSON.parse(typeof e.data === 'string' ? e.data : await e.data.text()); } catch { return; }
     S.onMsg(m, S);
@@ -1969,15 +1970,31 @@ $('status').addEventListener('click', e => {
 });
 addEventListener('online', () => { connect(true); loadTickers([...favs(), state.market]); });
 addEventListener('offline', () => { for (const S of Object.values(sockets)) if (S.st !== 'idle') S.st = 'offline'; renderStatus(); });
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') { ccSave(ccKey(), state.candles); return; }
-  const dead = Object.values(sockets).some(s => s.url() && (!s.ws || s.ws.readyState > 1));
-  if (dead) {
-    loadTickers([...favs(), state.market]);
-    if (location.hash === '#chart') loadCandles();
-    connect(true);
+// 다른 앱에 갔다 오면: 휴대폰이 연결을 몰래 멈춰 두는 경우가 있어서(겉으로는 열려 있음)
+// 잠깐 이상 숨겨져 있었으면 연결을 새로 하고, 그동안 지나간 봉을 다시 받아 채움
+let hiddenAt = 0;
+function catchUp(force) {
+  loadTickers([...favs(), state.market]);
+  if (location.hash === '#chart' && state.candles.length) { state.view = captureView(chart, state.candles); loadCandles(); }
+  if (multiOpen()) mLoadAll(true);
+  for (const [name, S] of Object.entries(sockets)) {
+    if (!S.url()) continue;
+    if (force || !S.ws || S.ws.readyState > 1 || Date.now() - (S.raw || 0) > 15000) { S.tries = 0; connectOne(name); }
   }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') { hiddenAt = Date.now(); ccSave(ccKey(), state.candles); return; }
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  const dead = Object.values(sockets).some(s => s.url() && (!s.ws || s.ws.readyState > 1));
+  if (dead || away > 3000) catchUp(away > 20000);
 });
+// 켜 둔 채로도: 연결은 열려 있는데 75초 넘게 아무것도 안 오면(업비트는 60초마다 PING에 답함) 다시 연결
+setInterval(() => {
+  if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+  for (const [name, S] of Object.entries(sockets)) {
+    if (S.st === 'live' && S.ws && S.ws.readyState === 1 && Date.now() - (S.raw || 0) > 75000) { S.tries = 0; connectOne(name); }
+  }
+}, 15000);
 
 // ---------- 차트 화면 ----------
 function showMsg(text, withRetry) {
@@ -3417,7 +3434,7 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 38';
+$('ver').textContent = '버전 39';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
