@@ -350,3 +350,7 @@ body.on-chart .chartwrap{padding-bottom:0}
 .status .chip i{width:7px;height:7px}
 .status .chip b{font-weight:600;color:var(--mut)}
 .status .chip.st-retry b,.status .chip.st-offline b{color:#ff8a3d}
+/* 모두 연결되어 있으면 아래 상태 줄을 숨기고, 로고 옆 작은 초록 점으로만 표시 */
+.brand{position:relative}
+.brand.live::after{content:"";position:absolute;right:-4px;top:-4px;width:9px;height:9px;border-radius:50%;background:#2ecc71;box-shadow:0 0 0 2px var(--bg)}
+.status[hidden]{display:none}

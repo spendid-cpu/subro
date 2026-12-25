@@ -1653,6 +1653,11 @@ function renderStatus() {
     : '<button class="chip st-live" data-proxy="1" title="업비트 차트를 Cloudflare 중계 서버로 받고 있어요"><i aria-hidden="true"></i>중계</button>');
   const html = navigator.onLine ? chips.join('') : '<span class="chip st-offline"><i aria-hidden="true"></i>인터넷 연결이 끊겼어요</span>';
   if ($('status').innerHTML !== html) $('status').innerHTML = html;
+  // 전부 정상이면 줄을 통째로 숨겨 목록을 더 보이게(문제 있을 때만 나타남)
+  const allOk = navigator.onLine && Object.values(sockets).every(S => S.st === 'idle' || (S.st === 'live' && Date.now() - S.last <= 15000)) && !(proxyBase && proxyDown);
+  $('status').hidden = allOk;
+  $('brand').classList.toggle('live', allOk);
+  $('brand').title = allOk ? '실시간 연결됨' : '';
   // 차트 화면: 보고 있는 종목의 거래소 연결만 작은 점으로
   const S = sockets[exOf(state.market)];
   let mini = '';
