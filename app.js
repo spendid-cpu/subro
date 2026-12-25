@@ -1664,6 +1664,10 @@ $('tf').addEventListener('click', e => {
   if (exOf(state.market) === 'binance') resubscribe(); // 봉 간격별 스트림을 다시 구독
 });
 
+function resetPriceScales() {
+  try { chart.panes().forEach(pn => { try { pn.priceScale('right').applyOptions({ autoScale: true }); } catch {} }); } catch {}
+  try { chart.priceScale('right').applyOptions({ autoScale: true }); } catch {}
+}
 function select(code) {
   if (code === state.market && state.candles.length) return;
   if (!$('vChart').hidden && state.candles.length) state.view = captureView(chart, state.candles);
@@ -1675,6 +1679,8 @@ function select(code) {
   ['price', 'chg', 'hi', 'lo', 'vol'].forEach(id => { $(id).textContent = '-'; });
   if (state.tickers[code]) applyTicker(state.tickers[code]);
   drawLoad(); paperLines(); paperBar();
+  // 가격 축을 손으로 끌어 늘려 두면 자동 맞춤이 꺼지는데, 종목을 바꾸면 다시 켬(이전 종목 가격대에 고정되는 문제)
+  resetPriceScales();
   // 차트 화면이 아직 숨겨져 있으면 route()가 보이는 순간 불러옴
   if (location.hash === '#chart' && !$('vChart').hidden) loadCandles();
   loadTickers([code]);
