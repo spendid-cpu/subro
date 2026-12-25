@@ -14,12 +14,26 @@ const UPBIT_GAP = 10500;
 // id는 바이낸스 interval 이름과 같음
 const TF = [
   { id: '1m',  label: '1분',   upbit: 'minutes/1',   sec: 60 },
+  { id: '3m',  label: '3분',   upbit: 'minutes/3',   sec: 180 },
   { id: '5m',  label: '5분',   upbit: 'minutes/5',   sec: 300 },
   { id: '15m', label: '15분',  upbit: 'minutes/15',  sec: 900 },
+  { id: '30m', label: '30분',  upbit: 'minutes/30',  sec: 1800 },
   { id: '1h',  label: '1시간', upbit: 'minutes/60',  sec: 3600 },
   { id: '4h',  label: '4시간', upbit: 'minutes/240', sec: 14400 },
   { id: '1d',  label: '일',    upbit: 'days',        sec: 86400 },
+  { id: '1w',  label: '주',    upbit: 'weeks',       sec: 604800 },
 ];
+// 간격 버튼에 보일 것(사용자가 고름)
+const TF_DEFAULT = ['1m', '5m', '15m', '1h', '4h', '1d'];
+function tfShown() {
+  let v = null;
+  try { v = JSON.parse(store.get('tfShow', 'null')); } catch {}
+  v = Array.isArray(v) ? v.filter(id => TF.some(t => t.id === id)) : TF_DEFAULT;
+  return v.length ? v : TF_DEFAULT;
+}
+const tfButtons = () => TF.filter(t => tfShown().includes(t.id) || t.id === state.tf.id)
+  .map(t => `<button data-tf="${t.id}" aria-pressed="${t.id === state.tf.id}">${t.label}</button>`).join('')
+  + '<button class="tfedit" data-tfedit="1" aria-label="보일 간격 고르기"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>';
 const UP = '#f0454f', DOWN = '#3d7fff';
 const CODE_RE = /^(KRW-[A-Z0-9]+|BN:[A-Z0-9]+)$/;
 const MAX_FOLDERS = 5;
@@ -115,7 +129,7 @@ function upbitDirect(url, { stale = () => false, onWait = () => {} } = {}) {
 
 const state = {
   market: CODE_RE.test(store.get('market', '')) ? store.get('market', '') : 'KRW-BTC',
-  tf: TF.find(t => t.id === store.get('tf', '15m')) || TF[2],
+  tf: TF.find(t => t.id === store.get('tf', '15m')) || TF.find(t => t.id === '15m'),
   folders: loadFolders(),
   fi: store.get('folder', '0') === '5' ? 5 : Math.min(MAX_FOLDERS - 1, Math.max(0, +store.get('folder', '0') || 0)),
   editing: false,
@@ -135,7 +149,9 @@ const saveFolders = () => store.set('folders', JSON.stringify(state.folders));
 
 // 차트 시간축: 분·시간 봉은 한국 시간으로 보이도록 9시간 밀어 둠. 일봉은 UTC 0시(=한국 9시) 기준 그대로.
 const shift = () => (state.tf.sec >= 86400 ? 0 : KST);
-const bucket = tsSec => Math.floor((tsSec + shift()) / state.tf.sec) * state.tf.sec;
+// 주봉은 월요일 0시(UTC, 한국 9시)부터 시작
+const WEEK_OFF = 4 * 86400;
+const bucket = tsSec => state.tf.sec === 604800 ? Math.floor((tsSec - WEEK_OFF) / 604800) * 604800 + WEEK_OFF : Math.floor((tsSec + shift()) / state.tf.sec) * state.tf.sec;
 
 // ---------- 거래소 어댑터 ----------
 // 캔들은 { t: 실제 UTC 초, open, high, low, close, volume }, 시세는 state.tickers와 같은 모양으로 돌려줌
@@ -1884,9 +1900,31 @@ function renderHeader() {
   renderStar();
 }
 function renderTF() {
-  $('tf').innerHTML = TF.map(t => `<button data-tf="${t.id}" aria-pressed="${t.id === state.tf.id}">${t.label}</button>`).join('');
+  $('tf').innerHTML = tfButtons();
+}
+// 간격 고르기 창
+function openTfPick() {
+  let d = $('tfDlg');
+  if (!d) {
+    d = document.createElement('dialog');
+    d.id = 'tfDlg'; d.className = 'dlg tfdlg';
+    document.body.appendChild(d);
+    d.addEventListener('change', () => {
+      const on = [...d.querySelectorAll('input:checked')].map(x => x.value);
+      if (!on.length) { showToast('하나 이상 골라 주세요', 1800); d.querySelector(`input[value="${state.tf.id}"]`).checked = true; return; }
+      store.set('tfShow', JSON.stringify(on));
+      renderTF(); if (typeof renderMTF === 'function') renderMTF();
+    });
+    d.addEventListener('click', e => { if (e.target.closest('[data-tfclose]') || e.target === d) d.close(); });
+  }
+  const shown = tfShown();
+  d.innerHTML = `<div class="dlghead"><b>보일 간격 고르기</b><button class="close" data-tfclose="1">닫기</button></div>
+    <div class="tfpick">${TF.map(t => `<label><input type="checkbox" value="${t.id}" ${shown.includes(t.id) ? 'checked' : ''}><span>${t.label}</span></label>`).join('')}</div>
+    <p class="hint2">고른 간격만 차트 위 버튼으로 보여요. 여러 차트 화면도 같아요.</p>`;
+  d.showModal();
 }
 $('tf').addEventListener('click', e => {
+  if (e.target.closest('[data-tfedit]')) { openTfPick(); return; }
   const b = e.target.closest('button[data-tf]');
   if (!b || b.dataset.tf === state.tf.id) return;
   state.view = captureView(chart, state.candles);
@@ -2471,9 +2509,10 @@ function addMulti(code) {
   requestAnimationFrame(() => M.charts.get(code).el.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 }
 function renderMTF() {
-  $('mtf').innerHTML = TF.map(t => `<button data-tf="${t.id}" aria-pressed="${t.id === state.tf.id}">${t.label}</button>`).join('');
+  $('mtf').innerHTML = tfButtons();
 }
 $('mtf').addEventListener('click', e => {
+  if (e.target.closest('[data-tfedit]')) { openTfPick(); return; }
   const b = e.target.closest('button[data-tf]');
   if (!b || b.dataset.tf === state.tf.id) return;
   // 간격은 차트 화면과 같이 씀: 차트 화면은 다음에 열 때 새 간격으로 불러옴
@@ -2822,11 +2861,17 @@ dbar.innerHTML = `
     <button data-d="clear" aria-label="이 종목 작도 모두 지우기"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2"/></svg><span>모두</span></button>
   </div>`;
 dcv.after(dbar);
+// 작도 켜기 버튼은 위쪽 지표 버튼 옆으로
+const dtogBtn = dbar.querySelector('.dtog');
+dtogBtn.classList.add('topicon');
+$('indBtn').after(dtogBtn);
+dtogBtn.addEventListener('click', () => { dbar.classList.toggle('open'); if (!dbar.classList.contains('open') && DRAW.tool) setTool(DRAW.tool); drawUi(); });
 function drawUi() {
   const open = dbar.classList.contains('open');
   dbar.querySelector('.dtools').hidden = !open;
-  dbar.querySelector('.dtog').setAttribute('aria-expanded', String(open));
-  dbar.querySelector('.dtog').classList.toggle('has', DRAW.items.length > 0);
+  dtogBtn.setAttribute('aria-expanded', String(open));
+  dtogBtn.classList.toggle('has', DRAW.items.length > 0);
+  dtogBtn.classList.toggle('on', open);
   dbar.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === DRAW.tool));
   dbar.querySelector('.ddel').hidden = DRAW.sel < 0;
   // 고른 작도가 있으면 캔버스가 손가락을 받아서 끌어 고칠 수 있음(빈 곳을 누르면 선택이 풀리고 차트가 다시 움직임)
@@ -3159,7 +3204,7 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 32';
+$('ver').textContent = '버전 33';
 // 테스트용: 화면 상태 읽기
 window.SUBRO_DEBUG = { state, chart, M };
 }

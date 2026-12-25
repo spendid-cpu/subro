@@ -378,3 +378,18 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 .chartwrap > .toast{bottom:64px}
 /* 아래 창 지표 이름표 */
 .plabel{position:absolute;z-index:3;pointer-events:none;font-size:11px;font-weight:600;color:#c3cad6;background:rgba(16,19,24,.72);padding:1px 6px;border-radius:4px;white-space:nowrap}
+/* 지표·작도: 글자 없이 아이콘 버튼 두 개 */
+.topicon{flex:none;width:40px;height:36px;min-height:36px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:8px;background:none;border:1px solid var(--line);color:var(--ink)}
+.indbtn.topicon{border-color:var(--acc);color:var(--acc)}
+.dtog.topicon.has{color:var(--acc)}
+.dtog.topicon.on{background:var(--acc);border-color:var(--acc);color:var(--bg)}
+.drawbar:not(.open){display:none}
+/* 간격 버튼 끝의 + (보일 간격 고르기) */
+.tf .tfedit{color:var(--mut);min-width:34px;display:flex;align-items:center;justify-content:center}
+.tfdlg{max-width:360px}
+.tfpick{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px 16px}
+.tfpick label{display:flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:10px 0;font-weight:600}
+.tfpick label:has(input:checked){border-color:var(--acc);color:var(--acc);background:rgba(255,201,60,.08)}
+.tfpick input{accent-color:var(--acc)}
+.tfdlg .hint2{padding:0 16px 14px;margin:0}
+.tfdlg .dlghead{display:flex;justify-content:space-between;align-items:center;padding:14px 16px 0}
