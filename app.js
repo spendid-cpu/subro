@@ -436,8 +436,43 @@ function nameCell(code) {
   return `<span class="nm"><b>${main}${exBadge(code)}</b><small>${sub}</small><span class="bdg">${badgeHtml(code)}</span></span>`;
 }
 
+// 관심종목 정렬(헤더를 눌러 바꿈): '' 내가 정한 순서 · rate- 많이 오른 순 · rate+ 많이 내린 순 · turn- 거래대금 순 · name 이름 순
+const SORTS = { '': '', 'rate-': '상승률 ▼', 'rate+': '하락률 ▼', 'turn-': '거래대금 ▼', name: '이름 ▲' };
+let wlSort = SORTS[store.get('wlSort', '')] !== undefined ? store.get('wlSort', '') : '';
+function sortedFavs() {
+  const list = favs();
+  if (!wlSort || state.editing) return list;
+  const T = c => state.tickers[c] || {};
+  const key = { 'rate-': c => -(T(c).rate ?? -1e9), 'rate+': c => (T(c).rate ?? 1e9), 'turn-': c => -(T(c).turnover || 0) }[wlSort];
+  return [...list].sort(key ? (x, y) => key(x) - key(y) : (x, y) => labelOf(x).localeCompare(labelOf(y)));
+}
+function renderSortHead() {
+  const h = $('wlhead');
+  h.querySelector('.c-name').innerHTML = '종목' + (wlSort === 'name' ? ' <em class="srt">이름 ▲</em>' : '');
+  h.querySelector('.c-px').innerHTML = (wlSort && wlSort !== 'name' ? `<em class="srt">${SORTS[wlSort]}</em> ` : '') + '현재가 · 전일 대비<small>거래대금 · 김프/펀딩</small>';
+  h.classList.toggle('sorted', !!wlSort);
+}
+function setSort(s) {
+  wlSort = s; store.set('wlSort', s);
+  renderWatch();
+  if (s) showToast(`${SORTS[s].replace(/ [▲▼]/, '')} 순으로 정렬했어요 · 순서 바꾸기는 정렬을 끄면 돼요`, 2500);
+  else showToast('내가 정한 순서로 돌아왔어요', 1800);
+}
+$('wlhead').addEventListener('click', e => {
+  if (e.target.closest('.c-name')) setSort(wlSort === 'name' ? '' : 'name');
+  else if (e.target.closest('.c-px')) { const order = ['', 'rate-', 'rate+', 'turn-']; setSort(order[(order.indexOf(wlSort) + 1) % order.length] ?? ''); }
+});
+// 정렬 중이면 시세가 바뀌는 대로 5초마다 순서 다시 맞춤
+let lastOrder = '';
+setInterval(() => {
+  if (!wlSort || wlSort === 'name' || $('vWatch').hidden || state.editing || (typeof G !== 'undefined' && G.li)) return;
+  const o = sortedFavs().join();
+  if (o !== lastOrder) renderWatch();
+}, 5000);
 function renderWatch() {
-  const list = favs(), n = list.length;
+  const list = sortedFavs(), n = list.length;
+  lastOrder = list.join();
+  renderSortHead();
   $('empty').hidden = n > 0;
   $('emptyName').textContent = folder().name;
   $('empty').classList.toggle('paper', !!folder().paper);
@@ -597,6 +632,7 @@ function gEnd(cancelled) {
 // 끌기: 손가락이 이웃 줄의 가운데를 넘으면 실제로 순서를 바꾸고, 끄는 줄은 손가락을 따라감
 function beginDrag() {
   if (!G.li || G.mode !== 'press') return;
+  if (wlSort) { G.mode = 'scroll'; showToast('정렬 중에는 순서를 바꿀 수 없어요. 위쪽 정렬 글자를 눌러 끄세요', 2500); return; }
   closeSwipe();
   G.mode = 'drag';
   navigator.vibrate?.(20);
@@ -1120,6 +1156,8 @@ function setMarks(data) {
     if (t === 'S') return { time, position: 'aboveBar', color: '#ff4fd8', shape: 'arrowDown', size: 1.2 };
     return { time, position: t === 'bu' ? 'aboveBar' : 'belowBar', color: 'rgba(160,166,178,.8)', shape: 'circle', size: 0.4 };
   }).filter(m => m.shape !== 'circle' || csrOpt('breaks')) : [];
+  m.push(...paperMarks());
+  m.sort((x, y) => x.time - y.time);
   markersApi.setMarkers(m);
   state.markN = state.candles.length;
 }
@@ -1488,6 +1526,28 @@ function zoneTags(data = state.lastInd) {
   }
 }
 const ZONE_WAS = {};
+
+// 가상매매 기록을 차트에: 진입(▲롱 ▼숏)과 정리(● 손익%)
+function paperMarks() {
+  if (typeof P === 'undefined' || !P || !state.candles.length || store.get('paperMarks', '1') !== '1') return [];
+  const cs = state.candles, t0 = cs[0].time, t1 = cs[cs.length - 1].time, code = state.market;
+  const at = ms => { const t = bucket(Math.floor(ms / 1000)); return t >= t0 && t <= t1 ? t : null; };
+  const out = [];
+  const entry = (ms, side, lev) => { const t = at(ms); if (t != null) out.push(side === 1
+    ? { time: t, position: 'belowBar', color: '#ff6b74', shape: 'arrowUp', size: 1.3, text: '롱' + (lev > 1 ? '×' + lev : '') }
+    : { time: t, position: 'aboveBar', color: '#5b9bff', shape: 'arrowDown', size: 1.3, text: '숏' + (lev > 1 ? '×' + lev : '') }); };
+  for (const h of P.hist.filter(h => h.code === code).slice(0, 60)) {
+    entry(h.at, h.side, h.lev);
+    const t = at(h.end);
+    if (t != null) {
+      const r = h.margin ? h.net / h.margin * 100 : 0;
+      out.push({ time: t, position: h.side === 1 ? 'aboveBar' : 'belowBar', color: r >= 0 ? '#ffc93c' : '#9aa3b2', shape: 'circle', size: 0.9, text: (r >= 0 ? '+' : '') + r.toFixed(1) + '%' });
+    }
+  }
+  const pos = P.pos[code];
+  if (pos) entry(pos.at, pos.side, pos.lev);
+  return out;
+}
 // ---------- 캔들 ----------
 // 한 번 본 차트는 기기에 저장해 두고, 다시 열 때 먼저 보여 준 뒤 최신 봉으로 바꿈
 const CC_MAX = 24, CC_KEEP = 400;
@@ -2998,6 +3058,58 @@ function notify(title, body, code) {
 function askNotify() {
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
 }
+
+// ---------- 차트 캡처·공유 ----------
+async function chartShot() {
+  const base = chart.takeScreenshot();
+  const W = base.width, H = base.height, r = W / $('chart').clientWidth;
+  const head = Math.round(58 * r), foot = Math.round(20 * r);
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H + head + foot;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#101318'; g.fillRect(0, 0, cv.width, cv.height);
+  g.drawImage(base, 0, head);
+  // 작도·구름 칠하기 겹치기
+  try { const k = r / (devicePixelRatio || 1); g.drawImage(dcv, 0, head, dcv.width * k, dcv.height * k); } catch {}
+  const code = state.market, t = state.tickers[code], last = state.candles.at(-1);
+  const price = t ? t.price : last && last.close;
+  g.textBaseline = 'middle';
+  g.font = `800 ${Math.round(17 * r)}px system-ui, sans-serif`; g.fillStyle = '#e8ebf0';
+  const name = (exOf(code) === 'binance' ? labelOf(code) + ' 무기한' : nameOf(code) + ' ' + labelOf(code) + '/KRW') + ' · ' + state.tf.label;
+  g.fillText(name, 12 * r, head * 0.32);
+  if (price != null) {
+    g.font = `700 ${Math.round(14 * r)}px system-ui, sans-serif`;
+    g.fillStyle = t && t.rate < 0 ? '#3d7fff' : '#f0454f';
+    g.fillText(fmtP(code, price) + (t ? '  ' + (t.rate >= 0 ? '+' : '') + (t.rate * 100).toFixed(2) + '%' : ''), 12 * r, head * 0.72);
+  }
+  // 아래 창 지표 이름표도 같이
+  const cTop = $('chart').getBoundingClientRect().top;
+  g.font = `600 ${Math.round(11 * r)}px system-ui, sans-serif`;
+  for (const l of gripBox.querySelectorAll('.plabel')) {
+    const y = (l.getBoundingClientRect().top - cTop) * r + head + 8 * r;
+    g.fillStyle = 'rgba(16,19,24,.75)'; const tx = l.firstChild ? l.firstChild.textContent : l.textContent, tw = g.measureText(tx).width;
+    g.fillRect(4 * r, y - 8 * r, tw + 12 * r, 16 * r);
+    g.fillStyle = '#c3cad6'; g.fillText(tx, 10 * r, y);
+    const z = l.querySelector('.ztag');
+    if (z && z.classList.length > 1 && z.textContent) { g.fillStyle = z.classList.contains('hi') ? '#ff6b74' : '#3ee08a'; g.beginPath(); g.arc(18 * r + tw, y, 4 * r, 0, 7); g.fill(); }
+  }
+  g.textAlign = 'left'; g.font = `500 ${Math.round(10 * r)}px system-ui, sans-serif`; g.fillStyle = '#5d6574';
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  g.fillText(`SUBRO · ${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`, 12 * r, H + head + foot / 2);
+  const blob = await new Promise(res => cv.toBlob(res, 'image/png'));
+  const fname = `SUBRO_${labelOf(code)}_${state.tf.id}_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.png`;
+  const file = new File([blob], fname, { type: 'image/png' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return 'cancel'; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = fname;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  showToast('차트 이미지를 저장했어요', 2000);
+  return 'saved';
+}
+$('shot').addEventListener('click', () => { chartShot().catch(() => showToast('캡처하지 못했어요', 2000)); });
 // ---------- 가상매매: 가상 잔고로 롱·숏 연습(레버리지 1~20배, 수수료 업비트 0.05%·바이낸스 0.04%) ----------
 const PFEE = { upbit: 0.0005, binance: 0.0004 };
 const PSEED = { KRW: 10000000, USDT: 10000 };
@@ -3119,6 +3231,7 @@ function paperLive(code) {
 }
 function paperChanged() {
   paperLines(); paperBar();
+  if (state.lastInd) setMarks(state.lastInd);
   if ($('paperDlg').open) renderPaper();
   if (state.fi === PAPER_FI) renderWatch(); else renderFolders();
   resubscribe();
@@ -3304,7 +3417,7 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 37';
+$('ver').textContent = '버전 38';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

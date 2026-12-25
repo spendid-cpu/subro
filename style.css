@@ -407,3 +407,7 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 .plabel .ztag::before{width:8px;height:8px;box-shadow:0 0 0 0 currentColor;animation:zpulse 1.6s ease-out infinite}
 @keyframes zpulse{0%{box-shadow:0 0 0 0 currentColor}70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}
 @media (prefers-reduced-motion:reduce){.plabel .ztag::before{animation:none}}
+/* 관심종목 정렬 */
+.wlhead .c-name,.wlhead .c-px{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.wlhead .srt{font-style:normal;color:var(--acc);font-weight:700;font-size:11px}
+.wlhead .c-px .srt{display:block}
