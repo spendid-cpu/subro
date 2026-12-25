@@ -1654,7 +1654,7 @@ function renderStatus() {
   const html = navigator.onLine ? chips.join('') : '<span class="chip st-offline"><i aria-hidden="true"></i>인터넷 연결이 끊겼어요</span>';
   if ($('status').innerHTML !== html) $('status').innerHTML = html;
   // 전부 정상이면 줄을 통째로 숨겨 목록을 더 보이게(문제 있을 때만 나타남)
-  const allOk = navigator.onLine && Object.values(sockets).every(S => S.st === 'idle' || (S.st === 'live' && Date.now() - S.last <= 15000)) && !(proxyBase && proxyDown);
+  const allOk = navigator.onLine && Object.values(sockets).every(S => S.st === 'idle' || S.st === 'live') && !(proxyBase && proxyDown); // 잠깐 조용한 것(대기)은 문제로 보지 않음
   $('status').hidden = allOk;
   $('brand').classList.toggle('live', allOk);
   $('brand').title = allOk ? '실시간 연결됨' : '';
@@ -1869,6 +1869,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const go = () => (document.querySelector('dialog[open]') ? setTimeout(go, 3000) : location.reload());
     go();
   });
+  // 설정 창에 지금 버전 표시(서비스 워커 캐시 이름)
   navigator.serviceWorker.register('sw.js').then(reg => {
     const check = () => reg.update().catch(() => {});
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
@@ -2951,6 +2952,7 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
+$('ver').textContent = '버전 26';
 // 테스트용: 화면 상태 읽기
 window.SUBRO_DEBUG = { state, chart, M };
 }

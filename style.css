@@ -354,3 +354,9 @@ body.on-chart .chartwrap{padding-bottom:0}
 .brand{position:relative}
 .brand.live::after{content:"";position:absolute;right:-4px;top:-4px;width:9px;height:9px;border-radius:50%;background:#2ecc71;box-shadow:0 0 0 2px var(--bg)}
 .status[hidden]{display:none}
+/* 상태 줄은 화면이 좁거나 글자가 커도 한 줄(넘치면 가로로 밀어서 봄) */
+.status{flex-wrap:nowrap !important;overflow-x:auto;white-space:nowrap;justify-content:flex-start;scrollbar-width:none}
+.status::-webkit-scrollbar{display:none}
+.status .chip{flex:none}
+@media (min-width:380px){.status{justify-content:center}}
+.ver{font-size:11px;color:#5d6574;text-align:right;margin:6px 0 0}
