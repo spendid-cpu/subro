@@ -1,5 +1,5 @@
 // 앱 화면 파일만 저장해 두고, 시세(API)는 항상 네트워크에서 받음
-const CACHE = 'subro-v36';
+const CACHE = 'subro-v37';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'vendor/lightweight-charts.standalone.production.js',
@@ -29,4 +29,15 @@ self.addEventListener('fetch', e => {
       })
       .catch(() => caches.match(e.request).then(r => r || caches.match('index.html')))
   );
+});
+
+// 알림을 누르면 앱을 열고 그 종목 차트로
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const code = e.notification.data && e.notification.data.code;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    const c = cs[0];
+    if (c) { if (code) c.postMessage({ open: code }); return c.focus(); }
+    return self.clients.openWindow('./' + (code ? '?open=' + encodeURIComponent(code) + '#chart' : ''));
+  }));
 });

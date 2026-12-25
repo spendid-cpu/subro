@@ -172,6 +172,11 @@
     <input id="proxyIn" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://subro-proxy.spendid.workers.dev">
     <p id="proxyMsg" class="pmsg"></p>
     <p class="hint2">중계 서버를 쓰면 업비트 차트 간격을 바꿀 때 10초씩 기다리지 않아요. 비워 두고 저장하면 꺼져요.</p>
+    <fieldset class="rowopts">
+      <legend>알림</legend>
+      <label><input type="checkbox" id="zoneAlert"> 과매수·과매도에 들어가면 알림 <small>(보고 있는 종목, 스토캐스틱 RSI·RSI 등 켜 둔 지표 기준)</small></label>
+      <p class="hint2" style="margin:4px 0 0">가격 알림은 작도 도구의 🔔로 차트에 선을 그어 걸어요. 앱이 켜져 있을 때(화면을 꺼도 잠시 동안) 울려요.</p>
+    </fieldset>
     <fieldset id="rowOpts" class="rowopts">
       <legend>관심종목 줄에 보여 줄 것</legend>
       <label><input type="checkbox" data-opt="spark"> 미니 차트 <small>(최근 흐름, 지금 차트 간격 기준)</small></label>

@@ -1479,8 +1479,15 @@ function zoneTags(data = state.lastInd) {
     let s = '', c = '';
     if (v != null && lv) { const hi = Math.max(...lv), lo = Math.min(...lv); if (v >= hi) { s = '과매수'; c = 'hi'; } else if (v <= lo) { s = '과매도'; c = 'lo'; } }
     t.textContent = s; t.className = 'ztag ' + c;
+    // 과매수·과매도에 새로 들어가면 알림(설정에서 켠 경우, 보고 있는 종목만)
+    const key = state.market + '|' + state.tf.id + '|' + id, was = ZONE_WAS[key];
+    ZONE_WAS[key] = c;
+    if (was !== undefined && c && was !== c && store.get('zoneAlert', '0') === '1') {
+      notify(`${labelOf(state.market)} ${paneLabel(id).split(' · ')[0]} ${s}`, `${state.tf.label} 봉 · 지금 ${v.toFixed(1)}`, state.market);
+    }
   }
 }
+const ZONE_WAS = {};
 // ---------- 캔들 ----------
 // 한 번 본 차트는 기기에 저장해 두고, 다시 열 때 먼저 보여 준 뒤 최신 봉으로 바꿈
 const CC_MAX = 24, CC_KEEP = 400;
@@ -1669,6 +1676,7 @@ function applyTicker(t) {
   updateRow(code, prev);
   mTicker(t);
   paperTick(code, t.price);
+  alertTick(code, t.price);
   if (code !== state.market) return;
   $('price').textContent = fmtP(code, t.price);
   $('price').className = 'price ' + cls(t.rate);
@@ -1741,7 +1749,7 @@ async function prefetchTfs(code) {
 
 // ---------- 실시간(WebSocket) ----------
 // 거래소마다 소켓 하나: 지금 폴더의 종목과 보고 있는 종목의 시세, 보고 있는 종목의 체결(업비트) 또는 봉(바이낸스)
-const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : []), ...paperCodes(), ...(ex === 'upbit' && rowOpt('kimp') && favs().some(c => exOf(c) === 'upbit') ? ['KRW-USDT'] : [])])].filter(c => exOf(c) === ex);
+const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : []), ...paperCodes(), ...Object.keys(ALERTS), ...(ex === 'upbit' && rowOpt('kimp') && favs().some(c => exOf(c) === 'upbit') ? ['KRW-USDT'] : [])])].filter(c => exOf(c) === ex);
 const sockets = {
   upbit: {
     url: () => (watched('upbit').length ? UPBIT_WS : null),
@@ -2598,7 +2606,8 @@ function mRebuildAll() { for (const o of M.charts.values()) { mBuild(o); if (o.c
 var DRAW = { tool: null, pts: [], items: [], sel: -1, code: null, cur: null, downAt: null };
 const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 const FIB_COL = ['#9aa3b2', '#f0454f', '#ff8a3d', '#2ecc71', '#3dd6ff', '#3d7fff', '#9aa3b2'];
-const TOOL_PTS = { trend: 2, hline: 1, fib: 2, box: 2 };
+const TOOL_PTS = { trend: 2, hline: 1, fib: 2, box: 2, alert: 1 };
+const isH = it => it.type === 'hline' || it.type === 'alert';
 const TOOL_NAME = { trend: '추세선', hline: '수평선', fib: '피보나치', box: '박스' };
 
 function drawLoad() {
@@ -2609,7 +2618,7 @@ function drawLoad() {
   // 그린 게 없는 종목으로 오면 화면을 다시 그리지 않아 앞 종목 선이 남아 보이던 문제: 한 번은 꼭 지우고 다시 그림
   dcv.dataset.dirty = 1;
 }
-function drawSave() { store.set('draw:' + DRAW.code, JSON.stringify(DRAW.items)); }
+function drawSave() { store.set('draw:' + DRAW.code, JSON.stringify(DRAW.items)); alertIndex(DRAW.code, DRAW.items); }
 
 const dcv = document.createElement('canvas');
 dcv.className = 'drawcv';
@@ -2695,6 +2704,12 @@ function drawItem(it, selected) {
     dctx.beginPath(); dctx.moveTo(0, a.y); dctx.lineTo(pw, a.y); dctx.stroke();
     dctx.setLineDash([]);
     label(fmtP(state.market, it.pts[0].p), pw - 2, a.y, '#3dd6ff', 'right');
+  } else if (it.type === 'alert') {
+    // 가격 알림선: 주황 점선 + 종 표시
+    dctx.strokeStyle = '#ff8a3d'; dctx.setLineDash([2, 4]);
+    dctx.beginPath(); dctx.moveTo(0, a.y); dctx.lineTo(pw, a.y); dctx.stroke();
+    dctx.setLineDash([]);
+    label('🔔 ' + fmtP(state.market, it.pts[0].p), pw - 2, a.y, '#ff8a3d', 'right');
   } else if (it.type === 'fib') {
     const x1 = Math.min(a.x, b.x), x2 = Math.max(Math.max(a.x, b.x), pw), p0 = it.pts[1].p, p1 = it.pts[0].p;
     // 0.5~0.618 구간 칠하기
@@ -2718,7 +2733,7 @@ function drawItem(it, selected) {
     it.pts.forEach((pt, k) => {
       const q = [a, b][k];
       if (!q) return;
-      const qx = it.type === 'hline' ? Math.min(pw - 90, Math.max(40, q.x)) : q.x;
+      const qx = isH(it) ? Math.min(pw - 90, Math.max(40, q.x)) : q.x;
       dctx.fillStyle = 'rgba(255,255,255,.18)'; dctx.beginPath(); dctx.arc(qx, q.y, 13, 0, Math.PI * 2); dctx.fill();
       dctx.fillStyle = '#fff'; dctx.beginPath(); dctx.arc(qx, q.y, 5, 0, Math.PI * 2); dctx.fill();
       if (it.type === 'trend' || it.type === 'box') label(fmtP(state.market, pt.p), qx + 16, q.y, '#fff'); // 피보는 단계 글자에 이미 가격이 있음
@@ -2768,7 +2783,7 @@ function setTool(tool) {
   DRAW.tool = DRAW.tool === tool ? null : tool;
   DRAW.pts = []; DRAW.cur = null; DRAW.sel = -1;
   dcv.classList.toggle('active', !!DRAW.tool);
-  if (DRAW.tool) showToast(TOOL_PTS[DRAW.tool] === 1 ? '가격을 한 번 누르면 수평선이 생겨요' : '시작점과 끝점을 차례로 누르세요(끌어도 돼요)', 2500);
+  if (DRAW.tool) { showToast(DRAW.tool === 'alert' ? '알림 받을 가격을 누르세요. 가격이 이 선을 지나면 알려 드려요' : TOOL_PTS[DRAW.tool] === 1 ? '가격을 한 번 누르면 수평선이 생겨요' : '시작점과 끝점을 차례로 누르세요(끌어도 돼요)', 2800); if (DRAW.tool === 'alert') askNotify(); }
   drawUi();
   dcv.dataset.dirty = 1;
 }
@@ -2824,10 +2839,10 @@ function editDown(e) {
     it.pts.forEach((pt, i) => {
       const q = pxOf(pt);
       if (!q) return;
-      const qx = it.type === 'hline' ? Math.min(pw - 90, Math.max(40, q.x)) : q.x;
+      const qx = isH(it) ? Math.min(pw - 90, Math.max(40, q.x)) : q.x;
       if (Math.hypot(x - qx, y - q.y) < (touch ? 26 : 12) && k < 0) k = i;
     });
-    if (k >= 0 && it.type !== 'hline') mode = 'pt';
+    if (k >= 0 && !isH(it)) mode = 'pt';
     else if (hitTest(x, y, touch ? 22 : 10) === DRAW.sel) mode = 'move';
   }
   if (!mode) {
@@ -2852,7 +2867,7 @@ function editMove(e) {
     const q = d.px[d.k], s = snap(q.x + dx, q.y + dy);
     if (s.t != null && s.p != null) it.pts[d.k] = s;
   } else {
-    it.pts = it.pts.map((pt, i) => { const q = d.px[i]; if (!q) return pt; const n = at(q, it.type === 'hline' ? 0 : dx, dy); return n.t == null || n.p == null ? pt : { t: it.type === 'hline' ? pt.t : n.t, p: n.p }; });
+    it.pts = it.pts.map((pt, i) => { const q = d.px[i]; if (!q) return pt; const n = at(q, isH(it) ? 0 : dx, dy); return n.t == null || n.p == null ? pt : { t: isH(it) ? pt.t : n.t, p: n.p }; });
   }
   dcv.dataset.dirty = 1;
 }
@@ -2873,7 +2888,7 @@ function hitTest(x, y, tol = 10) {
   for (let i = DRAW.items.length - 1; i >= 0; i--) {
     const it = DRAW.items[i], [a, b] = it.pts.map(pxOf);
     if (!a) continue;
-    if (it.type === 'hline' && Math.abs(y - a.y) < tol) return i;
+    if (isH(it) && Math.abs(y - a.y) < tol) return i;
     if (!b) continue;
     if (it.type === 'trend' && near(x, y, a.x, a.y, b.x, b.y) < tol) return i;
     if (it.type === 'box' && x >= Math.min(a.x, b.x) - 6 && x <= Math.max(a.x, b.x) + 6 && y >= Math.min(a.y, b.y) - 6 && y <= Math.max(a.y, b.y) + 6) return i;
@@ -2900,6 +2915,7 @@ dbar.innerHTML = `
     <button data-d="trend" aria-label="추세선"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M4 19L20 5" stroke="currentColor" stroke-width="2"/><circle cx="4" cy="19" r="2" fill="currentColor"/><circle cx="20" cy="5" r="2" fill="currentColor"/></svg><span>추세선</span></button>
     <button data-d="hline" aria-label="수평선"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M3 12h18" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg><span>수평선</span></button>
     <button data-d="fib" aria-label="피보나치 되돌림"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M4 5h16M4 9h16M4 12h16M4 15h16M4 19h16" stroke="currentColor" stroke-width="1.6"/></svg><span>피보</span></button>
+    <button data-d="alert" aria-label="가격 알림"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20a2 2 0 004 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>알림</span></button>
     <button data-d="box" aria-label="박스"><svg width="18" height="18" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>박스</span></button>
     <button data-d="del" class="ddel" aria-label="고른 작도 지우기" hidden><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>지우기</span></button>
     <button data-d="clear" aria-label="이 종목 작도 모두 지우기"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2"/></svg><span>모두</span></button>
@@ -2942,6 +2958,46 @@ document.addEventListener('keydown', e => {
   if ((e.key === 'Delete' || e.key === 'Backspace') && DRAW.sel >= 0 && !e.target.closest('input')) { DRAW.items.splice(DRAW.sel, 1); DRAW.sel = -1; drawSave(); drawUi(); dcv.dataset.dirty = 1; }
 });
 
+
+// ---------- 가격 알림 ----------
+// 종목별 알림 가격 목록(앱을 켜 둔 동안 시세가 선을 지나가면 알림·진동)
+const ALERTS = {};
+function alertIndex(code, items) {
+  const ps = (items || []).filter(it => it.type === 'alert').map(it => it.pts[0].p);
+  if (ps.length) ALERTS[code] = ps; else delete ALERTS[code];
+}
+for (let i = 0; i < localStorage.length; i++) {
+  const k = localStorage.key(i);
+  if (k && k.startsWith('draw:')) { try { alertIndex(k.slice(5), JSON.parse(localStorage.getItem(k))); } catch {} }
+}
+const lastPx = {};
+function alertTick(code, price) {
+  const prev = lastPx[code];
+  lastPx[code] = price;
+  const ps = ALERTS[code];
+  if (!ps || prev == null || prev === price) return;
+  const hit = ps.filter(p => (prev < p && price >= p) || (prev > p && price <= p));
+  if (!hit.length) return;
+  // 울린 알림은 지움(한 번만)
+  const items = code === DRAW.code ? DRAW.items : (() => { try { return JSON.parse(store.get('draw:' + code, '[]')); } catch { return []; } })();
+  const left = items.filter(it => !(it.type === 'alert' && hit.includes(it.pts[0].p)));
+  if (code === DRAW.code) { DRAW.items = left; DRAW.sel = -1; drawUi(); dcv.dataset.dirty = 1; }
+  store.set('draw:' + code, JSON.stringify(left));
+  alertIndex(code, left);
+  const up = price > prev;
+  notify(`${labelOf(code)} ${up ? '▲ 위로' : '▼ 아래로'} ${fmtP(code, hit[0])} 돌파`, `지금 ${fmtP(code, price)}`, code);
+}
+// 알림 보내기: 화면 안내 + 진동 + (허락했으면) 휴대폰 알림
+function notify(title, body, code) {
+  showToast('🔔 ' + title, 6000);
+  try { navigator.vibrate && navigator.vibrate([180, 80, 180]); } catch {}
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const opts = { body, tag: 'subro-' + (code || 'x') + '-' + Date.now(), icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { code } };
+  navigator.serviceWorker?.getRegistration().then(r => (r ? r.showNotification(title, opts) : new Notification(title, opts))).catch(() => { try { new Notification(title, opts); } catch {} });
+}
+function askNotify() {
+  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+}
 // ---------- 가상매매: 가상 잔고로 롱·숏 연습(레버리지 1~20배, 수수료 업비트 0.05%·바이낸스 0.04%) ----------
 const PFEE = { upbit: 0.0005, binance: 0.0004 };
 const PSEED = { KRW: 10000000, USDT: 10000 };
@@ -3248,7 +3304,14 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 36';
+$('ver').textContent = '버전 37';
+// 알림 설정
+$('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
+$('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
+// 알림을 눌러 들어오면 그 종목 차트 열기
+const openFromNotice = code => { if (code && CODE_RE.test(code)) { select(code); location.hash = '#chart'; } };
+navigator.serviceWorker?.addEventListener('message', e => openFromNotice(e.data && e.data.open));
+{ const q = new URLSearchParams(location.search).get('open'); if (q) { history.replaceState(null, '', location.pathname + '#chart'); openFromNotice(q); } }
 // 테스트용: 화면 상태 읽기
 window.SUBRO_DEBUG = { state, chart, M };
 }
