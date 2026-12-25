@@ -681,16 +681,158 @@ function macd(a, f = 12, s = 26, sg = 9) {
   return { line, signal, hist };
 }
 
+// 아래 지표들은 봉 배열(cs: { open, high, low, close, volume })을 받음
+const hiLo = (cs, i, n) => {
+  let hi = -Infinity, lo = Infinity;
+  for (let k = i - n + 1; k <= i; k++) { hi = Math.max(hi, cs[k].high); lo = Math.min(lo, cs[k].low); }
+  return [hi, lo];
+};
+// 일목균형표(9, 26, 52). 선행스팬은 25봉 앞으로, 후행스팬은 25봉 뒤로(트레이딩뷰와 같은 방식). 미래 구름은 그리지 않음
+function ichimoku(cs, cn = 9, bn = 26, sn = 52, disp = 26) {
+  const N = cs.length, off = disp - 1;
+  const mid = n => cs.map((_, i) => { if (i < n - 1) return null; const [h, l] = hiLo(cs, i, n); return (h + l) / 2; });
+  const conv = mid(cn), base = mid(bn), b52 = mid(sn);
+  const rawA = conv.map((v, i) => (v == null || base[i] == null ? null : (v + base[i]) / 2));
+  const spanA = new Array(N).fill(null), spanB = new Array(N).fill(null), lag = new Array(N).fill(null);
+  for (let i = 0; i < N; i++) {
+    if (i - off >= 0) { spanA[i] = rawA[i - off]; spanB[i] = b52[i - off]; }
+    if (i + off < N) lag[i] = cs[i + off].close;
+  }
+  return { conv, base, spanA, spanB, lag };
+}
+// 파라볼릭 SAR(0.02, 0.02, 0.2)
+function psar(cs, step = 0.02, max = 0.2) {
+  const out = new Array(cs.length).fill(null);
+  if (cs.length < 2) return out;
+  let up = cs[1].close >= cs[0].close, af = step;
+  let ep = up ? Math.max(cs[0].high, cs[1].high) : Math.min(cs[0].low, cs[1].low);
+  let sar = up ? Math.min(cs[0].low, cs[1].low) : Math.max(cs[0].high, cs[1].high);
+  out[1] = sar;
+  for (let i = 2; i < cs.length; i++) {
+    let next = sar + af * (ep - sar);
+    if (up) {
+      next = Math.min(next, cs[i - 1].low, cs[i - 2].low);
+      if (cs[i].low < next) { up = false; next = ep; ep = cs[i].low; af = step; }
+      else if (cs[i].high > ep) { ep = cs[i].high; af = Math.min(af + step, max); }
+    } else {
+      next = Math.max(next, cs[i - 1].high, cs[i - 2].high);
+      if (cs[i].high > next) { up = true; next = ep; ep = cs[i].high; af = step; }
+      else if (cs[i].low < ep) { ep = cs[i].low; af = Math.min(af + step, max); }
+    }
+    sar = next;
+    out[i] = sar;
+  }
+  return out;
+}
+// VWAP: 하루(한국 시간 오전 9시, 업비트·바이낸스 일봉 기준)마다 새로 계산. 일봉에서는 의미가 없어 그리지 않음
+function vwap(cs) {
+  const out = new Array(cs.length).fill(null);
+  if (state.tf.sec >= 86400) return out;
+  let day = null, pv = 0, vv = 0;
+  cs.forEach((c, i) => {
+    const d = Math.floor((c.time - shift()) / 86400);
+    if (d !== day) { day = d; pv = 0; vv = 0; }
+    pv += (c.high + c.low + c.close) / 3 * c.volume; vv += c.volume;
+    out[i] = vv ? pv / vv : c.close;
+  });
+  return out;
+}
+// 스토캐스틱 슬로우(14, 3, 3)
+function stoch(cs, n = 14, kn = 3, dn = 3) {
+  const fast = cs.map((c, i) => { if (i < n - 1) return null; const [h, l] = hiLo(cs, i, n); return h === l ? 50 : (c.close - l) / (h - l) * 100; });
+  const K = sma(fast, kn);
+  return { K, D: sma(K, dn) };
+}
+function cci(cs, n = 20) {
+  const tp = cs.map(c => (c.high + c.low + c.close) / 3), ma = sma(tp, n);
+  return tp.map((v, i) => {
+    if (ma[i] == null) return null;
+    let md = 0;
+    for (let k = i - n + 1; k <= i; k++) md += Math.abs(tp[k] - ma[i]);
+    md /= n;
+    return md === 0 ? 0 : (v - ma[i]) / (0.015 * md);
+  });
+}
+function willR(cs, n = 14) {
+  return cs.map((c, i) => { if (i < n - 1) return null; const [h, l] = hiLo(cs, i, n); return h === l ? -50 : (h - c.close) / (h - l) * -100; });
+}
+const trOf = (cs, i) => (i === 0 ? cs[0].high - cs[0].low : Math.max(cs[i].high - cs[i].low, Math.abs(cs[i].high - cs[i - 1].close), Math.abs(cs[i].low - cs[i - 1].close)));
+// 와일더 방식으로 평균을 냄(첫 값은 단순 평균), 1번 봉부터 사용
+function wilder(vals, n) {
+  const out = new Array(vals.length).fill(null);
+  let s = 0;
+  for (let i = 1; i < vals.length; i++) {
+    if (i <= n) { s += vals[i]; if (i === n) out[i] = s / n; }
+    else out[i] = (out[i - 1] * (n - 1) + vals[i]) / n;
+  }
+  return out;
+}
+function atr(cs, n = 14) { return wilder(cs.map((_, i) => trOf(cs, i)), n); }
+// DMI(+DI, -DI)와 ADX(14)
+function dmi(cs, n = 14) {
+  const N = cs.length, pdm = new Array(N).fill(0), mdm = new Array(N).fill(0), tr = cs.map((_, i) => trOf(cs, i));
+  for (let i = 1; i < N; i++) {
+    const u = cs[i].high - cs[i - 1].high, d = cs[i - 1].low - cs[i].low;
+    pdm[i] = u > d && u > 0 ? u : 0;
+    mdm[i] = d > u && d > 0 ? d : 0;
+  }
+  const sp = wilder(pdm, n), sm = wilder(mdm, n), st = wilder(tr, n);
+  const pdi = sp.map((v, i) => (v == null || !st[i] ? null : 100 * v / st[i]));
+  const mdi = sm.map((v, i) => (v == null || !st[i] ? null : 100 * v / st[i]));
+  const dx = pdi.map((v, i) => (v == null ? null : (v + mdi[i] === 0 ? 0 : 100 * Math.abs(v - mdi[i]) / (v + mdi[i]))));
+  const adx = new Array(N).fill(null);
+  let s = 0, k = 0;
+  for (let i = 0; i < N; i++) {
+    if (dx[i] == null) continue;
+    if (k < n) { s += dx[i]; k++; if (k === n) adx[i] = s / n; }
+    else adx[i] = (adx[i - 1] * (n - 1) + dx[i]) / n;
+  }
+  return { pdi, mdi, adx };
+}
+function obv(cs) {
+  let v = 0;
+  return cs.map((c, i) => { if (i > 0) v += c.close > cs[i - 1].close ? c.volume : c.close < cs[i - 1].close ? -c.volume : 0; return v; });
+}
+function mfi(cs, n = 14) {
+  const tp = cs.map(c => (c.high + c.low + c.close) / 3);
+  return cs.map((c, i) => {
+    if (i < n) return null;
+    let pos = 0, neg = 0;
+    for (let k = i - n + 1; k <= i; k++) {
+      const f = tp[k] * cs[k].volume;
+      if (tp[k] > tp[k - 1]) pos += f; else if (tp[k] < tp[k - 1]) neg += f;
+    }
+    return neg === 0 ? 100 : 100 - 100 / (1 + pos / neg);
+  });
+}
+const compact = v => {
+  const x = Math.abs(v), s = v < 0 ? '-' : '';
+  if (x >= 1e9) return s + (x / 1e9).toFixed(2) + 'B';
+  if (x >= 1e6) return s + (x / 1e6).toFixed(2) + 'M';
+  if (x >= 1e3) return s + (x / 1e3).toFixed(1) + 'K';
+  return s + x.toFixed(x < 10 ? 2 : 0);
+};
+
 // ---------- 지표 목록 ----------
 // pane: 'main'은 캔들 위에 겹쳐 그림, 'sub'는 아래에 창을 따로 만듦
 const IND = [
   { id: 'ma',   name: '이동평균선', desc: 'MA 7 · 25 · 99', pane: 'main', on: true },
   { id: 'ema',  name: '지수이동평균선', desc: 'EMA 20 · 60', pane: 'main', on: false },
   { id: 'bb',   name: '볼린저밴드', desc: '20, 2σ', pane: 'main', on: false },
+  { id: 'ichi', name: '일목균형표', desc: '9, 26, 52 · 전환·기준·선행·후행', pane: 'main', on: false },
+  { id: 'psar', name: '파라볼릭 SAR', desc: '0.02, 0.2 · 점', pane: 'main', on: false },
+  { id: 'vwap', name: 'VWAP', desc: '거래량 가중 평균가 · 매일 오전 9시 초기화', pane: 'main', on: false },
   { id: 'vol',  name: '거래량', desc: '캔들 아래 막대', pane: 'main', on: true },
   { id: 'rsi',  name: 'RSI', desc: '14 · 기준선 70/30', pane: 'sub', on: false },
   { id: 'srsi', name: '스토캐스틱 RSI', desc: '14, 14, 3, 3 · 기준선 80/20', pane: 'sub', on: true },
+  { id: 'stoch', name: '스토캐스틱 슬로우', desc: '14, 3, 3 · 기준선 80/20', pane: 'sub', on: false },
   { id: 'macd', name: 'MACD', desc: '12, 26, 9', pane: 'sub', on: true },
+  { id: 'dmi',  name: 'DMI / ADX', desc: '14 · +DI, -DI, ADX', pane: 'sub', on: false },
+  { id: 'cci',  name: 'CCI', desc: '20 · 기준선 +100/-100', pane: 'sub', on: false },
+  { id: 'willr', name: '윌리엄스 %R', desc: '14 · 기준선 -20/-80', pane: 'sub', on: false },
+  { id: 'mfi',  name: 'MFI', desc: '14 · 거래량 반영 RSI · 기준선 80/20', pane: 'sub', on: false },
+  { id: 'atr',  name: 'ATR', desc: '14 · 평균 변동폭', pane: 'sub', on: false },
+  { id: 'obv',  name: 'OBV', desc: '거래량 누적', pane: 'sub', on: false },
 ];
 (function loadInd() {
   try {
@@ -714,6 +856,20 @@ const SPEC = {
           lines: { r: { color: C.rsi, title: 'RSI', lastValueVisible: true } }, levels: [70, 30], fixed: [0, 100] },
   srsi: { calc: a => stochRsi(a, 14, 14, 3, 3),
           lines: { K: { color: C.k, title: '%K', lastValueVisible: true }, D: { color: C.d, title: '%D', lastValueVisible: true } }, levels: [80, 20], fixed: [0, 100] },
+  ichi: { calc: (a, cs) => ichimoku(cs),
+          lines: { conv: { color: '#3dd6ff' }, base: { color: '#f0454f' }, spanA: { color: 'rgba(46,204,113,.8)' }, spanB: { color: 'rgba(255,138,61,.8)' }, lag: { color: 'rgba(199,125,255,.7)' } },
+          leg: [['conv', '전환'], ['base', '기준'], ['spanA', '선행1'], ['spanB', '선행2']] },
+  psar: { calc: (a, cs) => ({ s: psar(cs) }), lines: { s: { color: '#e8ebf0', dots: true } }, leg: [['s', 'SAR']] },
+  vwap: { calc: (a, cs) => ({ v: vwap(cs) }), lines: { v: { color: '#ff7eb6', lineWidth: 2 } }, leg: [['v', 'VWAP']] },
+  stoch: { calc: (a, cs) => stoch(cs),
+          lines: { K: { color: C.k, title: '%K', lastValueVisible: true }, D: { color: C.d, title: '%D', lastValueVisible: true } }, levels: [80, 20], fixed: [0, 100] },
+  dmi:  { calc: (a, cs) => dmi(cs),
+          lines: { pdi: { color: '#f0454f', title: '+DI', lastValueVisible: true }, mdi: { color: '#3d7fff', title: '-DI', lastValueVisible: true }, adx: { color: '#ffc93c', title: 'ADX', lastValueVisible: true } }, levels: [25] },
+  cci:  { calc: (a, cs) => ({ v: cci(cs) }), lines: { v: { color: '#3dd6ff', title: 'CCI', lastValueVisible: true } }, levels: [100, -100] },
+  willr: { calc: (a, cs) => ({ v: willR(cs) }), lines: { v: { color: '#c77dff', title: '%R', lastValueVisible: true } }, levels: [-20, -80], fixed: [-100, 0] },
+  mfi:  { calc: (a, cs) => ({ v: mfi(cs) }), lines: { v: { color: '#4dd4ac', title: 'MFI', lastValueVisible: true } }, levels: [80, 20], fixed: [0, 100] },
+  atr:  { calc: (a, cs) => ({ v: atr(cs) }), lines: { v: { color: '#ff8a3d', title: 'ATR', lastValueVisible: true } }, fmt: v => fmt(v, pdec(state.market, v)) },
+  obv:  { calc: (a, cs) => ({ v: obv(cs) }), lines: { v: { color: '#3dd6ff', title: 'OBV', lastValueVisible: true } }, fmt: compact },
   macd: { calc: a => macd(a, 12, 26, 9),
           hist: 'hist',
           lines: { line: { color: C.macd, title: 'MACD', lastValueVisible: true }, signal: { color: C.sig, title: 'Signal', lastValueVisible: true } } },
@@ -758,14 +914,15 @@ function buildIndicators() {
     const sp = SPEC[d.id];
     const p = d.pane === 'sub' ? ++pane : 0;
     const sub = p > 0;
-    const fmtOpt = sub ? { priceFormat: { type: 'custom', formatter: v => v.toFixed(2), minMove: 0.01 } } : {};
+    const fmtOpt = sub ? { priceFormat: { type: 'custom', formatter: sp.fmt || (v => v.toFixed(2)), minMove: sp.fmt ? 1e-8 : 0.01 } } : {};
     if (sp.hist) {
       const s = chart.addSeries(LC.HistogramSeries, { priceLineVisible: false, lastValueVisible: false, ...fmtOpt }, p);
       indSeries.push({ id: d.id, key: sp.hist, series: s, kind: 'hist' });
     }
     for (const [key, o] of Object.entries(sp.lines)) {
       const s = chart.addSeries(LC.LineSeries, {
-        color: o.color, lineWidth: 1, lineStyle: o.lineStyle || 0, title: o.title || '',
+        color: o.color, lineWidth: o.lineWidth || 1, lineStyle: o.lineStyle || 0, title: o.title || '',
+        lineVisible: !o.dots, pointMarkersVisible: !!o.dots, pointMarkersRadius: 1.6,
         priceLineVisible: false, lastValueVisible: !!o.lastValueVisible, crosshairMarkerVisible: false,
         ...(sp.fixed ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: sp.fixed[0], maxValue: sp.fixed[1] } }) } : {}),
         ...fmtOpt,
@@ -786,7 +943,7 @@ function buildIndicators() {
 function indData() {
   const a = state.candles.map(c => c.close);
   const out = {};
-  for (const d of IND) if (d.on && SPEC[d.id]) out[d.id] = SPEC[d.id].calc(a);
+  for (const d of IND) if (d.on && SPEC[d.id]) out[d.id] = SPEC[d.id].calc(a, state.candles);
   return out;
 }
 function point(c, v, kind) {
@@ -833,6 +990,11 @@ function legend(c = state.candles[state.candles.length - 1]) {
   const parts = [];
   if (D.ma) parts.push(...[['m7', 'MA7', C.ma[0]], ['m25', 'MA25', C.ma[1]], ['m99', 'MA99', C.ma[2]]].map(([k, n, col]) => v('ma', k) == null ? '' : `<i style="color:${col}">${n} ${fmt(v('ma', k), d)}</i>`));
   if (D.ema) parts.push(...[['e20', 'EMA20', C.ema[0]], ['e60', 'EMA60', C.ema[1]]].map(([k, n, col]) => v('ema', k) == null ? '' : `<i style="color:${col}">${n} ${fmt(v('ema', k), d)}</i>`));
+  for (const id of ['ichi', 'psar', 'vwap']) {
+    if (!D[id]) continue;
+    const sp = SPEC[id];
+    for (const [k, n] of sp.leg) if (v(id, k) != null) parts.push(`<i style="color:${sp.lines[k].color}">${n} ${fmt(v(id, k), d)}</i>`);
+  }
   if (D.bb && v('bb', 'mid') != null) parts.push(`<i style="color:${C.bb}">BB ${fmt(v('bb', 'up'), d)} / ${fmt(v('bb', 'mid'), d)} / ${fmt(v('bb', 'lo'), d)}</i>`);
   $('legend').innerHTML =
     `<div><i>시 ${fmt(c.open, d)}</i><i>고 ${fmt(c.high, d)}</i><i>저 ${fmt(c.low, d)}</i><i class="${cls(r)}">종 ${fmt(c.close, d)}</i></div>` +
@@ -852,9 +1014,10 @@ chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
 
 // ---------- 지표 선택 창 ----------
 function renderIndList() {
-  $('indList').innerHTML = IND.map(d => `
+  const head = t => `<li class="indhead">${t}</li>`;
+  $('indList').innerHTML = head('캔들 위에 겹쳐 그리기') + IND.map((d, i) => (d.pane === 'sub' && IND[i - 1]?.pane !== 'sub' ? head('아래 창에 따로 그리기') : '') + `
     <li><label class="tog">
-      <span><b>${esc(d.name)}</b><small>${esc(d.desc)}${d.pane === 'sub' ? ' · 아래 창' : ''}</small></span>
+      <span><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></span>
       <input type="checkbox" id="ind-${d.id}" data-ind="${d.id}" ${d.on ? 'checked' : ''}>
       <span class="sw" aria-hidden="true"></span>
     </label></li>`).join('');
