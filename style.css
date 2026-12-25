@@ -338,3 +338,8 @@ body.on-chart .chartwrap{padding-bottom:0}
 .indsub input{margin-top:3px;accent-color:var(--acc);width:18px;height:18px;flex:none}
 .indsub b{display:block;font-size:14px}
 .indsub small{display:block;color:var(--mut);font-size:12px}
+/* 지표 창: 숨은 체크박스가 줄 안에 있도록(눌렀을 때 창 내용이 밀려 사라지던 문제) */
+.tog{position:relative}
+.tog input{left:0;top:0}
+#indDlg[open]{display:flex;flex-direction:column;overflow:hidden}
+#indDlg .indlist{flex:1;min-height:0;overscroll-behavior:contain}

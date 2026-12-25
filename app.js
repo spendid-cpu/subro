@@ -1127,7 +1127,16 @@ function buildIndicators() {
 function indData() {
   const a = state.candles.map(c => c.close);
   const out = {};
-  for (const d of IND) if (d.on && SPEC[d.id]) out[d.id] = SPEC[d.id].calc(a, state.candles);
+  for (const d of IND) {
+    if (!d.on || !SPEC[d.id]) continue;
+    // 지표 하나가 오류를 내도 화면 전체가 멈추지 않게: 그 지표만 끄고 알림
+    try { out[d.id] = SPEC[d.id].calc(a, state.candles); }
+    catch (err) {
+      d.on = false; saveInd();
+      setTimeout(() => { buildIndicators(); showToast(`${d.name} 계산 중 오류가 나서 껐어요`, 4000); }, 0);
+      console.error(d.id, err);
+    }
+  }
   return out;
 }
 function point(c, v, kind) {
