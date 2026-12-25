@@ -306,9 +306,26 @@ function showRecent() {
   if ($('vChart').hidden || !$('chart').clientWidth) { state.needFit = true; return; }
   // 크기 조정이 끝난 다음 프레임에 맞추고, 그때까지 과거 봉 추가 로드를 막음
   requestAnimationFrame(() => {
-    if (n) chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 90), to: n + 4 });
+    if (n) chart.timeScale().setVisibleLogicalRange(viewRange(state.candles, state.view) || { from: Math.max(0, n - 90), to: n + 4 });
     state.needFit = false;
   });
+}
+// 간격·종목을 바꿔도 보던 시간 위치와 확대 정도(보이는 봉 수)를 그대로 유지
+function captureView(ch, cs) {
+  const r = ch.timeScale().getVisibleLogicalRange(), n = cs.length;
+  if (!r || !n) return null;
+  const ri = Math.min(n - 1, Math.max(0, Math.floor(r.to)));
+  return { atEdge: r.to >= n - 1.5, bars: Math.max(20, Math.min(400, r.to - r.from)), right: cs[ri].time, pad: Math.max(0, r.to - (n - 1)) };
+}
+function viewRange(cs, v) {
+  const n = cs.length;
+  if (!v || !n) return null;
+  if (v.atEdge || v.right >= cs[n - 1].time) { const to = n - 1 + Math.min(v.pad || 4, 20); return { from: to - v.bars, to }; }
+  if (v.right < cs[0].time) return null;
+  // 보던 오른쪽 끝 시각이 들어 있는 봉
+  let lo = 0, hi = n - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cs[m].time <= v.right) lo = m; else hi = m - 1; }
+  return { from: lo - v.bars, to: lo };
 }
 window.addEventListener('hashchange', route);
 $('back').addEventListener('click', () => { location.hash = 'watch'; });
@@ -383,6 +400,9 @@ function renderWatch() {
   $('edit').textContent = state.editing ? '완료' : '편집';
   $('edit').hidden = n === 0;
   $('wl').classList.toggle('editing', state.editing);
+  $('wl').classList.toggle('nospark', !rowOpt('spark'));
+  $('wlhead').classList.toggle('nospark', !rowOpt('spark'));
+  $('wlhead').classList.toggle('noex', !rowOpt('turnover') && !rowOpt('kimp'));
   $('gestureTip').hidden = n === 0 || state.editing || store.get('tipSeen', '') === '1';
   $('wl').innerHTML = list.map((code, i) => {
     const right = state.editing
@@ -1253,7 +1273,11 @@ async function loadCandles() {
     showRecent();
     hideMsg();
     ccSave(key, state.candles);
+    const v = state.view;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (my === state.seq) state.view = null; }));
+    if (v && !v.atEdge) setTimeout(() => reachView(my, v), 0);
     setTimeout(ensureHistory, 50);
+    setTimeout(() => prefetchTfs(state.market), 400);
   } catch (e) {
     if (e instanceof Stale || my !== state.seq) return;
     clearWait();
@@ -1280,6 +1304,20 @@ async function ensureHistory() {
       if (state.candles.length === before) break;
     }
   } finally { historyBusy = false; }
+}
+// 바꾼 간격의 봉이 보던 시각까지 닿지 않으면 과거 봉을 더 불러와서 그 위치로 이동
+async function reachView(my, v) {
+  if (exOf(state.market) === 'upbit' && (!proxyBase || proxyDown)) return;
+  for (let k = 0; k < 8 && my === state.seq && !state.noMore; k++) {
+    while (state.loading || state.needFit || state.loadingOlder) { await sleep(60); if (my !== state.seq) return; }
+    if (state.candles.length && state.candles[0].time <= v.right - v.bars * state.tf.sec) break;
+    const before = state.candles.length;
+    await loadOlder();
+    if (state.candles.length === before) break;
+  }
+  if (my !== state.seq) return;
+  const r = viewRange(state.candles, v);
+  if (r) chart.timeScale().setVisibleLogicalRange(r);
 }
 async function loadOlder() {
   if (state.loadingOlder || state.noMore || state.needFit || state.loading || !state.candles.length || $('vChart').hidden) return;
@@ -1387,6 +1425,30 @@ async function prefetchFavs() {
   } finally { prefetchBusy = false; }
 }
 setInterval(() => { if (!$('vWatch').hidden) prefetchFavs(); }, 120000);
+// 차트를 열면 같은 종목의 다른 간격도 미리 받아 둠 → 간격 버튼을 누르면 바로 그려짐
+let tfBusy = false;
+async function prefetchTfs(code) {
+  if (tfBusy || !navigator.onLine) return;
+  if (exOf(code) === 'upbit' && (!proxyBase || proxyDown)) return;
+  tfBusy = true;
+  try {
+    for (const tf of TF) {
+      if (code !== state.market) break;
+      if (tf === state.tf) continue;
+      const key = `cc:${code}|${tf.id}`;
+      if (Date.now() - (prefetched.get(key) || 0) < 120000) continue;
+      try {
+        const rows = await EX[exOf(code)].candles(code, tf);
+        const fresh = rows.map(c => ({ time: c.t + shift(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }));
+        // 저장본에 더 오래된 봉이 있으면 붙여 둠
+        const old = ccLoad(key) || [], first = fresh.length ? fresh[0].time : Infinity;
+        ccSave(key, old.filter(c => c.time < first).concat(fresh));
+        prefetched.set(key, Date.now());
+      } catch {}
+      await sleep(100);
+    }
+  } finally { tfBusy = false; }
+}
 
 // ---------- 실시간(WebSocket) ----------
 // 거래소마다 소켓 하나: 지금 폴더의 종목과 보고 있는 종목의 시세, 보고 있는 종목의 체결(업비트) 또는 봉(바이낸스)
@@ -1583,6 +1645,7 @@ function renderTF() {
 $('tf').addEventListener('click', e => {
   const b = e.target.closest('button[data-tf]');
   if (!b || b.dataset.tf === state.tf.id) return;
+  state.view = captureView(chart, state.candles);
   ccSave(ccKey(), state.candles);
   state.tf = TF.find(t => t.id === b.dataset.tf);
   store.set('tf', state.tf.id);
@@ -1593,6 +1656,7 @@ $('tf').addEventListener('click', e => {
 
 function select(code) {
   if (code === state.market && state.candles.length) return;
+  if (!$('vChart').hidden && state.candles.length) state.view = captureView(chart, state.candles);
   ccSave(ccKey(), state.candles);
   state.market = code;
   store.set('market', code);
@@ -1874,6 +1938,7 @@ const M = {
   charts: new Map(),   // code → { code, el, chart, candleS, volS, ind: [], marks, cs, loadedAt, tf }
   active: null,        // 사용자가 지금 만지는 차트(여기서만 시간축·십자선을 다른 차트로 전달)
   picking: false,      // 검색 창이 '여러 차트에 추가' 모드인지
+  view: null,          // 간격을 바꾸기 전 보던 위치
 };
 const mSave = () => store.set('multi', JSON.stringify(M.codes));
 function multiOpen() { return !$('vMulti').hidden; }
@@ -2028,11 +2093,16 @@ async function mLoad(o) {
 // 처음 그릴 때: 이미 그려진 차트가 있으면 그 시간 범위에, 없으면 최근 90봉에 맞춤
 function mAlign(o) {
   const ref = [...M.charts.values()].find(x => x !== o && x.cs.length && x.tf === o.tf);
-  const r = ref && ref.chart.timeScale().getVisibleRange();
   requestAnimationFrame(() => {
-    if (r) { try { o.chart.timeScale().setVisibleRange(r); return; } catch {} }
+    // 이미 그려진 차트가 있으면 그 칸 위치(빈 시간을 채워서 차트끼리 칸이 같음)에, 없으면 간격을 바꾸기 전 보던 위치에
+    const rr = ref && ref.chart.timeScale().getVisibleLogicalRange();
+    if (rr && ref.cs.length) {
+      const off = (ref.cs[0].time - o.cs[0].time) / (state.tf.sec || 1); // 같은 시각 = 같은 칸
+      o.chart.timeScale().setVisibleLogicalRange({ from: rr.from + off, to: rr.to + off });
+      return;
+    }
     const n = o.cs.length;
-    o.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 90), to: n + 4 });
+    o.chart.timeScale().setVisibleLogicalRange(viewRange(o.cs, M.view) || { from: Math.max(0, n - 90), to: n + 4 });
   });
 }
 // 차트를 하나씩 차례로 불러옴(업비트 한도 때문에 동시에 보내지 않음)
@@ -2040,7 +2110,9 @@ let mQueue = Promise.resolve();
 function mLoadAll(force) {
   for (const o of M.charts.values()) {
     if (!force && o.tf === state.tf.id && Date.now() - o.loadedAt < 60000) continue;
-    mQueue = mQueue.then(() => mLoad(o));
+    // 중계 서버가 있거나 바이낸스면 동시에, 업비트 직접 연결이면 하나씩 차례로
+    if (exOf(o.code) === 'binance' || (proxyBase && !proxyDown)) mLoad(o);
+    else mQueue = mQueue.then(() => mLoad(o));
   }
 }
 
@@ -2102,6 +2174,8 @@ $('mtf').addEventListener('click', e => {
   const b = e.target.closest('button[data-tf]');
   if (!b || b.dataset.tf === state.tf.id) return;
   // 간격은 차트 화면과 같이 씀: 차트 화면은 다음에 열 때 새 간격으로 불러옴
+  const ref = M.active && M.active.cs.length ? M.active : [...M.charts.values()].find(x => x.cs.length);
+  M.view = ref ? captureView(ref.chart, ref.cs) : null;
   ccSave(ccKey(), state.candles);
   state.tf = TF.find(t => t.id === b.dataset.tf);
   store.set('tf', state.tf.id);
@@ -2145,4 +2219,6 @@ loadTickers([...favs(), state.market]);
 connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
+// 테스트용: 화면 상태 읽기
+window.SUBRO_DEBUG = { state, chart, M };
 }
