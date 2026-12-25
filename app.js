@@ -286,13 +286,19 @@ function ask({ title, text = '', ok = '확인', danger = false, input = null }) 
 
 // ---------- 화면 전환 ----------
 function route() {
-  const chart = location.hash === '#chart';
+  const view = location.hash === '#chart' ? 'chart' : location.hash === '#multi' ? 'multi' : 'watch';
+  const chart = view === 'chart';
   $('vChart').hidden = !chart;
-  $('vWatch').hidden = chart;
-  document.body.classList.toggle('on-chart', chart);
-  $(chart ? 'tabChart' : 'tabWatch').setAttribute('aria-current', 'page');
-  $(chart ? 'tabWatch' : 'tabChart').removeAttribute('aria-current');
+  $('vWatch').hidden = view !== 'watch';
+  $('vMulti').hidden = view !== 'multi';
+  // 차트·여러 차트 화면에서는 아래 탭을 숨겨 화면을 넓게
+  document.body.classList.toggle('on-chart', view !== 'watch');
+  [['tabWatch', 'watch'], ['tabChart', 'chart'], ['tabMulti', 'multi']].forEach(([id, v]) => {
+    if (v === view) $(id).setAttribute('aria-current', 'page'); else $(id).removeAttribute('aria-current');
+  });
   if (chart && !state.candles.length && !state.loading) loadCandles();
+  if (view === 'multi') multiShow();
+  if (typeof resubscribe === 'function') resubscribe();
 }
 // 최근 90개 봉이 보이게 맞춤(숨겨진 동안엔 크기가 0이라 화면이 보일 때 다시 맞춤)
 function showRecent() {
@@ -325,6 +331,7 @@ function selectFolder(i) {
   renderStar();
   resubscribe();
   loadTickers(favs());
+  prefetchFavs();
 }
 async function renameFolder(i = state.fi) {
   const v = await ask({ title: '폴더 이름 바꾸기', input: state.folders[i].name, ok: '저장' });
@@ -1057,8 +1064,8 @@ function point(c, v, kind) {
   return { time: c.time, value: v };
 }
 // 끊기는 선: 차트 라이브러리는 빈 곳을 이어 그리므로, 빈 구간은 이웃 값으로 채우고 투명하게 칠함
-function gapLine(arr) {
-  const cs = state.candles, out = [];
+function gapLine(arr, cs = state.candles) {
+  const out = [];
   let last = null;
   for (let i = 0; i < cs.length; i++) {
     if (arr[i] != null) { last = arr[i]; out.push({ time: cs[i].time, value: arr[i] }); continue; }
@@ -1330,6 +1337,7 @@ function applyTicker(t) {
   const prev = state.tickers[code];
   state.tickers[code] = t;
   updateRow(code, prev);
+  mTicker(t);
   if (code !== state.market) return;
   $('price').textContent = fmtP(code, t.price);
   $('price').className = 'price ' + cls(t.rate);
@@ -1347,9 +1355,37 @@ async function loadTickers(codes) {
   try { (await EX.binance.tickers(mine)).forEach(applyTicker); } catch {}
 }
 
+// ---------- 관심종목 차트 미리 받아 두기 ----------
+// 중계 서버(또는 바이낸스)로 지금 폴더 종목의 봉을 미리 받아 기기에 저장 → 차트를 열면 바로 그려짐
+const prefetched = new Map(); // 저장 키 → 받은 시각
+let prefetchBusy = false;
+async function prefetchFavs() {
+  if (prefetchBusy || !navigator.onLine || document.visibilityState !== 'visible') return;
+  prefetchBusy = true;
+  try {
+    const tf = state.tf;
+    for (const code of favs().slice(0, 12)) {
+      if (tf !== state.tf) break;
+      const key = `cc:${code}|${tf.id}`;
+      if (Date.now() - (prefetched.get(key) || 0) < 120000) continue;
+      if (code === state.market && state.candles.length) continue;
+      // 중계 서버가 없으면 업비트의 10초 한도를 미리 받기에 쓰지 않음
+      if (exOf(code) === 'upbit' && (!proxyBase || proxyDown)) continue;
+      try {
+        const rows = await EX[exOf(code)].candles(code, tf);
+        if (tf !== state.tf) break;
+        ccSave(key, rows.map(c => ({ time: c.t + shift(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume })));
+        prefetched.set(key, Date.now());
+      } catch {}
+      await sleep(120);
+    }
+  } finally { prefetchBusy = false; }
+}
+setInterval(() => { if (!$('vWatch').hidden) prefetchFavs(); }, 120000);
+
 // ---------- 실시간(WebSocket) ----------
 // 거래소마다 소켓 하나: 지금 폴더의 종목과 보고 있는 종목의 시세, 보고 있는 종목의 체결(업비트) 또는 봉(바이낸스)
-const watched = ex => [...new Set([...favs(), state.market])].filter(c => exOf(c) === ex);
+const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : [])])].filter(c => exOf(c) === ex);
 const sockets = {
   upbit: {
     url: () => (watched('upbit').length ? UPBIT_WS : null),
@@ -1363,16 +1399,28 @@ const sockets = {
       if (m.type === 'ticker') applyTicker(EX.upbit.norm(m));
       else if (m.type === 'trade') onUpbitTrade(m);
     },
+    // 업비트는 같은 연결에 새 요청을 보내면 구독이 그 내용으로 바뀜
+    resub: S => S.hello(S.ws),
     // 업비트는 조용하면 2분 뒤 연결을 끊으므로 주기적으로 PING
     ping: ws => ws.send('PING'),
   },
   binance: {
+    list() {
+      const streams = watched('binance').map(c => c.slice(3).toLowerCase() + '@ticker');
+      if (streams.length && exOf(state.market) === 'binance') streams.push(state.market.slice(3).toLowerCase() + '@kline_' + state.tf.id);
+      return streams;
+    },
     url() {
-      const syms = watched('binance').map(c => c.slice(3).toLowerCase());
-      if (!syms.length) return null;
-      const streams = syms.map(s => s + '@ticker');
-      if (exOf(state.market) === 'binance') streams.push(state.market.slice(3).toLowerCase() + '@kline_' + state.tf.id);
-      return BINANCE_WS + streams.join('/');
+      const streams = this.list();
+      return streams.length ? BINANCE_WS + streams.join('/') : null;
+    },
+    // 바이낸스는 열린 연결에서 SUBSCRIBE/UNSUBSCRIBE로 바꿀 수 있음
+    resub(S) {
+      const now = S.list(), old = S.streams || [];
+      const off = old.filter(x => !now.includes(x)), on = now.filter(x => !old.includes(x));
+      if (off.length) S.ws.send(JSON.stringify({ method: 'UNSUBSCRIBE', params: off, id: ++S.reqId }));
+      if (on.length) S.ws.send(JSON.stringify({ method: 'SUBSCRIBE', params: on, id: ++S.reqId }));
+      S.streams = now;
     },
     hello: () => {},
     onMsg(m, S) {
@@ -1384,7 +1432,7 @@ const sockets = {
     ping: null,
   },
 };
-for (const s of Object.values(sockets)) Object.assign(s, { ws: null, timer: null, tries: 0, st: 'idle', lag: null, retryAt: 0, pingT: null, last: 0 });
+for (const s of Object.values(sockets)) Object.assign(s, { ws: null, timer: null, tries: 0, st: 'idle', lag: null, retryAt: 0, pingT: null, last: 0, reqId: 0, streams: null });
 
 // 지연: 거래소가 메시지에 찍은 시각과 받은 시각의 차이(휴대폰 시계 기준). 튀는 값을 줄이려고 평균을 냄
 function lagSample(S, ms) {
@@ -1409,6 +1457,7 @@ function connectOne(name) {
   S.ws.onopen = () => {
     S.tries = 0; S.st = 'live'; S.last = Date.now();
     S.hello(S.ws);
+    S.streams = S.list ? S.list() : null;
     if (S.ping) S.pingT = setInterval(() => { try { S.ping(S.ws); } catch {} }, 60000);
     renderStatus();
   };
@@ -1437,13 +1486,15 @@ function connect(force) {
     const S = sockets[name], sig = sigOf(name);
     if (!force && S.sig === sig && S.ws && S.ws.readyState <= 1) continue;
     S.sig = sig;
+    // 이미 열린 연결이면 끊지 않고 구독만 바꿈(다시 연결하는 0.3~1초를 아낌)
+    if (!force && S.ws && S.ws.readyState === 1 && S.url() && S.resub) { try { S.resub(S); continue; } catch {} }
     connectOne(name);
   }
 }
 let subTimer = null;
 function resubscribe() {
   clearTimeout(subTimer);
-  subTimer = setTimeout(() => connect(), 300);
+  subTimer = setTimeout(() => connect(), 60);
 }
 
 // ---------- 연결 상태 표시 ----------
@@ -1576,7 +1627,7 @@ function renderExTabs() {
 function renderList() {
   const q = $('q').value.trim().toLowerCase();
   const ex = state.searchEx;
-  $('hint').textContent = `별을 누르면 '${folder().name}' 폴더에 추가·삭제돼요. 이름을 누르면 차트가 열려요.`;
+  $('hint').textContent = M.picking ? '이름을 누르면 여러 차트 화면 맨 아래에 차트가 추가돼요.' : `별을 누르면 '${folder().name}' 폴더에 추가·삭제돼요. 이름을 누르면 차트가 열려요.`;
   const rows = Object.values(state.markets)
     .filter(m => m.ex === ex)
     .filter(m => !q || m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q) || m.en.toLowerCase().includes(q))
@@ -1626,7 +1677,9 @@ $('list').addEventListener('click', e => {
   }
   const b = e.target.closest('button.open');
   if (!b) return;
+  const adding = M.picking;
   $('dlg').close();
+  if (adding) { addMulti(b.dataset.code); return; }
   location.hash = 'chart';
   select(b.dataset.code);
 });
@@ -1706,6 +1759,255 @@ $('proxySave').addEventListener('click', async () => {
   renderStatus();
 });
 
+// ---------- 여러 차트: 종목마다 차트를 위아래로 쌓아 보기 ----------
+// 시간축과 십자선만 맞추고, 가격축·지표는 차트마다 따로(가격대가 달라도 각자 자동으로 맞춤)
+const M_MAX = 8;
+const M = {
+  codes: (() => { try { const v = JSON.parse(store.get('multi', 'null')); if (Array.isArray(v)) return cleanList(v).slice(0, M_MAX); } catch {} return ['KRW-BTC', 'KRW-ETH', 'KRW-XRP']; })(),
+  charts: new Map(),   // code → { code, el, chart, candleS, volS, ind: [], marks, cs, loadedAt, tf }
+  active: null,        // 사용자가 지금 만지는 차트(여기서만 시간축·십자선을 다른 차트로 전달)
+  picking: false,      // 검색 창이 '여러 차트에 추가' 모드인지
+};
+const mSave = () => store.set('multi', JSON.stringify(M.codes));
+function multiOpen() { return !$('vMulti').hidden; }
+// 가격축 너비를 같게 해서 차트끼리 시간 위치가 위아래로 맞게 함
+const M_AXIS_W = 92;
+
+function mCard(code) {
+  const el = document.createElement('article');
+  el.className = 'mcard';
+  el.dataset.code = code;
+  el.innerHTML = `
+    <div class="mhead">
+      <button class="mname" data-mopen="${esc(code)}">${avatar(code)}<span><b>${esc(exOf(code) === 'binance' ? labelOf(code) : nameOf(code))}</b>${exBadge(code)}<small>${esc(exOf(code) === 'binance' ? '바이낸스 선물' : labelOf(code) + '/KRW')}</small></span></button>
+      <span class="mpx"><b>-</b><small>&nbsp;</small></span>
+      <button class="mdel ghost icon" data-mdel="${esc(code)}" aria-label="${esc(labelOf(code))} 차트 빼기">✕</button>
+    </div>
+    <div class="mchart"></div>
+    <div class="mmsg">차트를 불러오는 중…</div>`;
+  return el;
+}
+
+function mCreate(code) {
+  const el = mCard(code);
+  $('mlist').appendChild(el);
+  const box = el.querySelector('.mchart');
+  const chart = LC.createChart(box, {
+    autoSize: true,
+    layout: { background: { color: '#101318' }, textColor: '#8a93a3', fontSize: 11 },
+    grid: { vertLines: { color: '#1b2029' }, horzLines: { color: '#1b2029' } },
+    rightPriceScale: { borderColor: '#252b35', minimumWidth: M_AXIS_W, scaleMargins: { top: 0.1, bottom: 0.2 } },
+    timeScale: { borderColor: '#252b35', timeVisible: true, secondsVisible: false, rightOffset: 6 },
+    crosshair: { mode: LC.CrosshairMode.Normal },
+    localization: { locale: 'ko-KR', priceFormatter: p => fmtP(code, p) },
+    // 휠은 화면 스크롤에 양보(확대는 Ctrl+휠), 손가락 세로 밀기도 화면 스크롤
+    handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+    handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: true },
+  });
+  const candleS = chart.addSeries(LC.CandlestickSeries, { upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN });
+  const o = { code, el, chart, candleS, volS: null, ind: [], marks: LC.createSeriesMarkers(candleS, []), cs: [], loadedAt: 0, tf: null, timer: null };
+  M.charts.set(code, o);
+  mBuild(o);
+
+  // 이 차트를 만지는 동안만 동기화를 내보냄
+  const mine = () => { M.active = o; };
+  box.addEventListener('pointerenter', mine);
+  box.addEventListener('pointerdown', mine);
+  box.addEventListener('touchstart', mine, { passive: true });
+  // Ctrl(맥은 Cmd)+휠 또는 트랙패드 핀치: 확대·축소. 그냥 휠은 화면 스크롤
+  box.addEventListener('wheel', e => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    M.active = o;
+    const ts = chart.timeScale(), r = ts.getVisibleLogicalRange();
+    if (!r) return;
+    const k = e.deltaY > 0 ? 1.15 : 1 / 1.15, w = Math.max(10, Math.min(2000, (r.to - r.from) * k));
+    ts.setVisibleLogicalRange({ from: r.to - w, to: r.to });
+  }, { passive: false });
+
+  chart.timeScale().subscribeVisibleTimeRangeChange(range => {
+    if (M.active !== o || !range) return;
+    for (const x of M.charts.values()) if (x !== o && x.cs.length) { try { x.chart.timeScale().setVisibleRange(range); } catch {} }
+  });
+  chart.subscribeCrosshairMove(p => {
+    if (M.active !== o) return;
+    for (const x of M.charts.values()) {
+      if (x === o) continue;
+      const c = p && p.time ? x.cs.find(y => y.time === p.time) : null;
+      if (c) x.chart.setCrosshairPosition(c.close, c.time, x.candleS); else x.chart.clearCrosshairPosition();
+    }
+  });
+  return o;
+}
+
+// 켜 둔 '캔들 위' 지표만 그림(아래 창 지표는 여러 차트에서는 생략)
+function mBuild(o) {
+  o.ind.forEach(x => o.chart.removeSeries(x.series));
+  o.ind = [];
+  if (o.volS) { o.chart.removeSeries(o.volS); o.volS = null; }
+  if (isOn('vol')) {
+    o.volS = o.chart.addSeries(LC.HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
+    o.chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+  }
+  o.candleS.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: isOn('vol') ? 0.2 : 0.06 } });
+  for (const d of IND) {
+    if (!d.on || d.pane !== 'main' || !SPEC[d.id]) continue;
+    for (const [key, ln] of Object.entries(SPEC[d.id].lines)) {
+      const s = o.chart.addSeries(LC.LineSeries, {
+        color: ln.color, lineWidth: ln.lineWidth || 1, lineStyle: ln.lineStyle || 0, lineType: ln.steps ? 1 : 0,
+        lineVisible: !ln.dots, pointMarkersVisible: !!ln.dots, pointMarkersRadius: 1.6,
+        priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+        ...(ln.breaks ? { autoscaleInfoProvider: () => null } : {}),
+      });
+      o.ind.push({ id: d.id, key, series: s, breaks: !!ln.breaks });
+    }
+  }
+}
+function mDraw(o) {
+  const cs = o.cs;
+  o.candleS.setData(cs);
+  if (o.volS) o.volS.setData(cs.map(volBar));
+  const data = {};
+  for (const d of IND) if (d.on && d.pane === 'main' && SPEC[d.id]) data[d.id] = SPEC[d.id].calc(cs.map(c => c.close), cs);
+  for (const x of o.ind) {
+    const arr = data[x.id][x.key];
+    x.series.setData(x.breaks ? gapLine(arr, cs) : cs.flatMap((c, i) => (arr[i] == null ? [] : [{ time: c.time, value: arr[i] }])));
+  }
+  o.marks.setMarkers(data.csr ? data.csr.marks.filter(m => m.t === 'L' || m.t === 'S').map(({ i, t }) => (t === 'L'
+    ? { time: cs[i].time, position: 'belowBar', color: '#7cfc00', shape: 'arrowUp', size: 1.1 }
+    : { time: cs[i].time, position: 'aboveBar', color: '#ff4fd8', shape: 'arrowDown', size: 1.1 })) : []);
+  const d = cs.length ? pdec(o.code, cs[cs.length - 1].close) : 2;
+  o.candleS.applyOptions({ priceFormat: { type: 'price', precision: d, minMove: 1 / 10 ** d } });
+}
+// 시세가 들어오면 마지막 봉만 고치고, 지표는 1초에 한 번만 다시 계산
+function mScheduleDraw(o) {
+  if (o.timer) return;
+  o.timer = setTimeout(() => { o.timer = null; mDraw(o); }, 1000);
+}
+
+async function mLoad(o) {
+  const msg = o.el.querySelector('.mmsg');
+  msg.hidden = false;
+  msg.textContent = '차트를 불러오는 중…';
+  const tf = state.tf;
+  try {
+    const rows = await EX[exOf(o.code)].candles(o.code, tf, undefined, {
+      onWait: until => { msg.textContent = `업비트 요청 제한 때문에 ${Math.max(1, Math.ceil((until - Date.now()) / 1000))}초 뒤에 불러와요`; },
+    });
+    if (tf !== state.tf || !M.charts.has(o.code)) return;
+    o.cs = rows.map(c => ({ time: c.t + shift(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }));
+    o.tf = tf.id;
+    o.loadedAt = Date.now();
+    mDraw(o);
+    msg.hidden = true;
+    mAlign(o);
+  } catch {
+    msg.textContent = '차트를 불러오지 못했어요. 위로 당겨 새로고침하거나 간격 버튼을 다시 눌러 주세요.';
+  }
+}
+// 처음 그릴 때: 이미 그려진 차트가 있으면 그 시간 범위에, 없으면 최근 90봉에 맞춤
+function mAlign(o) {
+  const ref = [...M.charts.values()].find(x => x !== o && x.cs.length && x.tf === o.tf);
+  const r = ref && ref.chart.timeScale().getVisibleRange();
+  requestAnimationFrame(() => {
+    if (r) { try { o.chart.timeScale().setVisibleRange(r); return; } catch {} }
+    const n = o.cs.length;
+    o.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 90), to: n + 4 });
+  });
+}
+// 차트를 하나씩 차례로 불러옴(업비트 한도 때문에 동시에 보내지 않음)
+let mQueue = Promise.resolve();
+function mLoadAll(force) {
+  for (const o of M.charts.values()) {
+    if (!force && o.tf === state.tf.id && Date.now() - o.loadedAt < 60000) continue;
+    mQueue = mQueue.then(() => mLoad(o));
+  }
+}
+
+function mTicker(t) {
+  const o = M.charts.get(t.code);
+  if (!o) return;
+  const px = o.el.querySelector('.mpx'), c0 = cls(t.rate);
+  px.innerHTML = `<b class="${c0}">${fmtP(t.code, t.price)}</b><small class="${c0}">${pct(t.rate)}</small>`;
+  if (!o.cs.length || o.tf !== state.tf.id || !multiOpen()) return;
+  // 실시간 체결 대신 현재가로 마지막 봉을 이어 그림(새 봉의 거래량은 0부터 시작하지 않고 표시만 생략)
+  const time = bucket(Math.floor(Date.now() / 1000)), last = o.cs[o.cs.length - 1];
+  if (time < last.time) return;
+  let c;
+  if (time === last.time) { c = last; c.high = Math.max(c.high, t.price); c.low = Math.min(c.low, t.price); c.close = t.price; }
+  else { c = { time, open: last.close, high: Math.max(last.close, t.price), low: Math.min(last.close, t.price), close: t.price, volume: 0 }; o.cs.push(c); }
+  o.candleS.update(c);
+  mScheduleDraw(o);
+}
+
+function mRender() {
+  for (const code of M.codes) if (!M.charts.has(code)) mCreate(code);
+  for (const [code, o] of M.charts) if (!M.codes.includes(code)) { o.chart.remove(); o.el.remove(); M.charts.delete(code); }
+  // 순서 맞추기
+  M.codes.forEach(code => $('mlist').appendChild(M.charts.get(code).el));
+  $('mEmpty').hidden = M.codes.length > 0;
+  $('mAdd').disabled = M.codes.length >= M_MAX;
+  $('mCount').textContent = `${M.codes.length}/${M_MAX}`;
+  for (const code of M.codes) if (state.tickers[code]) mTicker(state.tickers[code]);
+}
+function multiShow() {
+  renderMTF();
+  if (allFavs().concat(M.codes).some(c => exOf(c) === 'binance')) loadMarkets('binance');
+  mRender();
+  mLoadAll(false);
+  loadTickers(M.codes);
+}
+function addMulti(code) {
+  if (!M.codes.includes(code)) {
+    if (M.codes.length >= M_MAX) { showToast(`여러 차트는 ${M_MAX}개까지 볼 수 있어요`, 2500); return; }
+    M.codes.push(code);
+    mSave();
+    mRender();
+    const o = M.charts.get(code);
+    mQueue = mQueue.then(() => mLoad(o));
+    loadTickers([code]);
+    resubscribe();
+  }
+  // 새로 넣은(또는 이미 있던) 차트 위치로 이동
+  requestAnimationFrame(() => M.charts.get(code).el.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+}
+function renderMTF() {
+  $('mtf').innerHTML = TF.map(t => `<button data-tf="${t.id}" aria-pressed="${t.id === state.tf.id}">${t.label}</button>`).join('');
+}
+$('mtf').addEventListener('click', e => {
+  const b = e.target.closest('button[data-tf]');
+  if (!b || b.dataset.tf === state.tf.id) return;
+  // 간격은 차트 화면과 같이 씀: 차트 화면은 다음에 열 때 새 간격으로 불러옴
+  ccSave(ccKey(), state.candles);
+  state.tf = TF.find(t => t.id === b.dataset.tf);
+  store.set('tf', state.tf.id);
+  state.candles = []; state.seq++;
+  renderTF(); renderMTF();
+  for (const o of M.charts.values()) { o.cs = []; o.tf = null; mDraw(o); }
+  mLoadAll(true);
+  resubscribe();
+});
+$('mlist').addEventListener('click', async e => {
+  const del = e.target.closest('button[data-mdel]');
+  if (del) {
+    const code = del.dataset.mdel;
+    const ok = await ask({ title: '이 차트를 뺄까요?', text: `${labelOf(code)} 차트를 여러 차트 화면에서 뺍니다. 관심종목은 그대로예요.`, ok: '빼기', danger: true });
+    if (!ok) return;
+    M.codes = M.codes.filter(c => c !== code);
+    mSave(); mRender(); resubscribe();
+    return;
+  }
+  const open = e.target.closest('button[data-mopen]');
+  if (open) { location.hash = 'chart'; select(open.dataset.mopen); }
+});
+$('mAdd').addEventListener('click', () => { M.picking = true; openSearch(); });
+$('mAdd2').addEventListener('click', () => { M.picking = true; openSearch(); });
+$('dlg').addEventListener('close', () => { M.picking = false; renderList(); });
+$('mBack').addEventListener('click', () => { location.hash = 'watch'; });
+$('mInd').addEventListener('click', () => { renderIndList(); $('indDlg').showModal(); });
+// 지표를 켜고 끄면 여러 차트에도 반영
+$('indList').addEventListener('change', () => { for (const o of M.charts.values()) { mBuild(o); if (o.cs.length) mDraw(o); } });
+
 // ---------- 시작 ----------
 renderTF();
 buildIndicators();
@@ -1717,4 +2019,5 @@ loadMarkets('upbit');
 if (allFavs().concat(state.market).some(c => exOf(c) === 'binance')) loadMarkets('binance');
 loadTickers([...favs(), state.market]);
 connect();
+setTimeout(prefetchFavs, 1500);
 }

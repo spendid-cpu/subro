@@ -96,6 +96,29 @@
   </main>
 </section>
 
+<!-- 여러 차트 -->
+<section id="vMulti" class="view" aria-label="여러 차트" hidden>
+  <header class="top mtop">
+    <button id="mBack" class="ghost icon" aria-label="관심종목으로">
+      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2.2" fill="none"/></svg>
+    </button>
+    <h2 class="mtitle">여러 차트 <small id="mCount"></small></h2>
+    <button id="mInd" class="indbtn" aria-haspopup="dialog">
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-6 4 3 6-8 3 3" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>
+      지표
+    </button>
+    <button id="mAdd" class="madd">+ 종목</button>
+  </header>
+  <div class="tfrow"><nav class="tf" id="mtf" aria-label="차트 간격"></nav></div>
+  <div id="mlist" class="mlist">
+    <div id="mEmpty" class="empty" hidden>
+      <p>아직 차트가 없어요.</p>
+      <button id="mAdd2" class="solid">종목 추가</button>
+    </div>
+  </div>
+  <p class="mhint">휠: 위아래 스크롤 · Ctrl+휠(맥은 ⌘+휠): 확대·축소 · 좌우로 끌면 모든 차트가 함께 움직여요</p>
+</section>
+
 <div id="status" class="status" aria-live="polite" aria-label="실시간 연결 상태"></div>
 <nav class="tabs" aria-label="화면">
   <a href="#watch" id="tabWatch">
@@ -105,6 +128,10 @@
   <a href="#chart" id="tabChart">
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 15l4-4 3 3 5-5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
     차트
+  </a>
+  <a href="#multi" id="tabMulti">
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3" y="13" width="18" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    여러 차트
   </a>
   <button id="install" class="tabbtn" hidden>
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2"/></svg>

@@ -191,3 +191,27 @@ body.on-chart .chartwrap{padding-bottom:env(safe-area-inset-bottom)}
 .setlink{display:block;padding:12px 14px;border-radius:10px;background:color-mix(in srgb,var(--acc) 14%,var(--panel));border:1px solid color-mix(in srgb,var(--acc) 45%,transparent);color:var(--acc);font-weight:700;text-decoration:none}
 .indhead{padding:14px 16px 6px;font-size:12px;font-weight:700;color:var(--acc);border:0!important;list-style:none}
 .legcsr{color:var(--ink);white-space:normal;max-width:100%}
+
+/* 여러 차트 */
+.mtop{gap:6px}
+.mtitle{flex:1;margin:0;font-size:18px;white-space:nowrap}
+.mtitle small{font-size:12px;color:var(--mut);font-weight:400;margin-left:4px}
+.madd{flex:none;min-height:38px;padding:0 12px;border-radius:8px;border:0;background:var(--acc);color:#101318;font-weight:800;font-size:14px}
+.madd:disabled{opacity:.4}
+.mlist{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-behavior:smooth;padding-bottom:12px}
+.mcard{border-top:1px solid var(--line);scroll-margin-top:4px;position:relative}
+.mhead{display:flex;align-items:center;gap:8px;padding:6px 6px 4px 12px}
+.mname{flex:1;display:flex;align-items:center;gap:10px;background:none;border:0;color:var(--ink);text-align:left;padding:4px 0;min-height:40px}
+.mname span{display:grid}
+.mname b{font-size:15px}
+.mname small{font-size:11px;color:var(--mut)}
+.mname .ava{width:28px;height:28px;font-size:10px}
+.mpx{display:grid;text-align:right;font-variant-numeric:tabular-nums}
+.mpx b{font-size:15px}
+.mpx small{font-size:12px}
+.mdel{color:var(--mut)}
+.mchart{height:clamp(220px,34vh,340px)}
+.mmsg{position:absolute;left:0;right:0;top:56px;bottom:0;display:grid;place-items:center;color:var(--mut);font-size:13px;text-align:center;padding:0 20px;pointer-events:none}
+.mhint{margin:0;padding:6px 12px calc(6px + env(safe-area-inset-bottom));font-size:11px;color:#5d6574;text-align:center;border-top:1px solid var(--line)}
+@media (pointer:coarse){.mhint{display:none}}
+.mlist::after{content:"";display:block;height:45vh}
