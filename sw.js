@@ -1,5 +1,5 @@
 // 앱 화면 파일만 저장해 두고, 시세(API)는 항상 네트워크에서 받음
-const CACHE = 'subro-v23';
+const CACHE = 'subro-v24';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'vendor/lightweight-charts.standalone.production.js',
@@ -7,7 +7,8 @@ const SHELL = [
   'data/upbit-markets.json', 'download/', 'vendor/qrcode.js',
 ];
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // 브라우저 캐시를 거치지 않고 새로 받아 저장
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
@@ -19,7 +20,8 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   // 네트워크 우선, 실패하면 저장본
   e.respondWith(
-    fetch(e.request)
+    // 깃허브 페이지는 파일을 10분 동안 캐시하라고 하므로, 매번 서버에 새 버전이 있는지 확인
+    fetch(e.request.mode === 'navigate' ? e.request.url : e.request, { cache: 'no-cache' })
       .then(res => {
         const copy = res.clone();
         caches.open(CACHE).then(c => c.put(e.request, copy));

@@ -1854,7 +1854,21 @@ $('installBar').hidden = standalone || store.get('installed', '') === '1' || Dat
 $('installBarClose').addEventListener('click', () => { store.set('installBarOff', String(Date.now())); $('installBar').hidden = true; });
 $('setInstall').hidden = standalone;
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // 새 버전이 올라오면 알아서 바꿔 끼우고 화면을 한 번 새로고침(앱을 다시 열지 않아도 됨)
+  const hadCtl = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadCtl || reloaded) return;
+    reloaded = true;
+    // 주문 창 같은 걸 쓰는 중이면 닫힐 때까지 미룸
+    const go = () => (document.querySelector('dialog[open]') ? setTimeout(go, 3000) : location.reload());
+    go();
+  });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60 * 1000);
+  }).catch(() => {});
 }
 
 // ---------- 왼쪽 위 지표 값 접기·펼치기 ----------
