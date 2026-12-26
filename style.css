@@ -448,3 +448,4 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 #vWatch:has(#mcMore:not([hidden])){overflow-y:auto}
 #vWatch:has(#mcMore:not([hidden]))>*{flex:none}
 #vWatch:has(#mcMore:not([hidden]))>.wl{overflow:visible}
+.row .bd b{display:inline;font-size:inherit;line-height:1;margin-left:2px}

@@ -2326,7 +2326,12 @@ function sigBadge(code) {
   else if (rs != null && rs >= 70) out.push(`<i class="bd high">RSI ${Math.round(rs)}</i>`);
   if (n > 21) {
     const avg = done.slice(n - 21, n - 1).reduce((s, c) => s + c.volume, 0) / 20, k = avg ? done[n - 1].volume / avg : 0;
-    if (k >= 3) out.push(`<i class="bd vol">거래량×${Math.floor(k)}</i>`);
+    if (k >= 3) {
+      // 그 봉이 오른 봉인지 내린 봉인지(시가=종가면 화살표 없음)
+      const b = done[n - 1], d = Math.sign(b.close - b.open);
+      const ar = d > 0 ? '<b class="up">▲</b>' : d < 0 ? '<b class="down">▼</b>' : '';
+      out.push(`<i class="bd vol" title="방금 닫힌 ${state.tf.label} 봉의 거래량이 앞 20봉 평균의 ${Math.floor(k)}배${d > 0 ? ', 오른 봉' : d < 0 ? ', 내린 봉' : ''}">${state.tf.label} 거래량×${Math.floor(k)}${ar}</i>`);
+    }
   }
   const html = out.join('');
   sigCache.set(code, { key, html });
@@ -3602,7 +3607,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 43';
+$('ver').textContent = '버전 44';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
