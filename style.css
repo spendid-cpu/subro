@@ -440,3 +440,11 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 #mcMore td .mccr{display:block;margin:0}
 @media (max-width:420px){.mcg{grid-template-columns:repeat(2,1fr)}}
 .macro i{font-style:normal;font-size:11px}
+.mcg{grid-template-columns:repeat(6,1fr)}
+@media (max-width:900px){.mcg{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:420px){.mcg{grid-template-columns:repeat(2,1fr)}}
+/* 큰 흐름을 펼치면 목록과 함께 스크롤(목록 자리가 없어지지 않게) */
+#vWatch{overflow:hidden}
+#vWatch:has(#mcMore:not([hidden])){overflow-y:auto}
+#vWatch:has(#mcMore:not([hidden]))>*{flex:none}
+#vWatch:has(#mcMore:not([hidden]))>.wl{overflow:visible}

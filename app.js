@@ -639,13 +639,17 @@ function beginDrag() {
   G.li.classList.add('dragging');
   $('wl').classList.add('sorting');
   G.dy0 = G.sy;
+  const sc = $('mcMore').hidden ? $('wl') : $('vWatch');
+  G.smax = sc.scrollHeight - sc.clientHeight;   // 끄는 줄이 길이를 늘리기 전의 끝
 }
 function dragMove(y) {
   const li = G.li, list = $('wl');
   // 목록 위·아래 끝 근처에서는 자동으로 스크롤
-  const r = list.getBoundingClientRect();
-  if (y < r.top + 40) list.scrollTop -= 8;
-  else if (y > r.bottom - 40) list.scrollTop += 8;
+  // (큰 흐름을 펼쳤을 때는 목록이 아니라 화면 전체가 스크롤됨)
+  const sc = $('mcMore').hidden ? list : $('vWatch'), r = sc.getBoundingClientRect(), was = sc.scrollTop;
+  if (y < r.top + 40) sc.scrollTop -= 8;
+  else if (y > r.bottom - 40) sc.scrollTop = Math.max(was, Math.min(was + 8, G.smax));
+  G.dy0 -= sc.scrollTop - was;   // 스크롤된 만큼 보정해 손가락 밑에 그대로 있게
   li.style.transform = `translateY(${y - G.dy0}px)`;
   const mid = li.getBoundingClientRect().top + li.offsetHeight / 2;
   const prev = li.previousElementSibling, next = li.nextElementSibling;
@@ -2242,7 +2246,7 @@ $('setClose').addEventListener('click', () => $('setDlg').close());
 // 관심종목 줄 표시 항목
 document.querySelectorAll('#rowOpts input[data-opt]').forEach(i => {
   i.checked = rowOpt(i.dataset.opt);
-  i.addEventListener('change', () => { setRowOpt(i.dataset.opt, i.checked); renderWatch(); loadPremium(); loadMacro(); renderMacro(); resubscribe(); });
+  i.addEventListener('change', () => { setRowOpt(i.dataset.opt, i.checked); renderWatch(); loadPremium(); loadMacro(); loadMacroX(); renderMacro(); resubscribe(); });
 });
 $('proxySave').addEventListener('click', async () => {
   const v = $('proxyIn').value.trim().replace(/\/+$/, '');
@@ -2399,6 +2403,39 @@ async function loadMacro() {
   mcBusy = false;
   renderMacro();
 }
+// 공포·탐욕 지수(하루 한 번 바뀜)와 비트코인 도미넌스. 하나가 안 받아져도 나머지는 그대로 보임
+let mx = {};
+try { mx = JSON.parse(store.get('macroX', '{}')) || {}; } catch { mx = {}; }
+const mxTry = { fng: 0, dom: 0 };
+const FNG_KO = { 'Extreme Fear': '극단적 공포', Fear: '공포', Neutral: '중립', Greed: '탐욕', 'Extreme Greed': '극단적 탐욕' };
+const okPct = v => Number.isFinite(v) && v > 0 && v <= 100;
+async function loadMacroX() {
+  if (!rowOpt('macro') || !navigator.onLine) return;
+  const due = (k, ms) => Date.now() - (mx[k]?.at || 0) > ms && Date.now() - mxTry[k] > 60000 && (mxTry[k] = Date.now());
+  const jobs = [];
+  if (due('fng', 3600e3)) jobs.push((async () => {
+    const d = (await getJSON('https://api.alternative.me/fng/?limit=8')).data;
+    const v = +d[0].value;
+    if (!(v >= 0 && v <= 100)) throw new Error('fng');
+    mx.fng = { at: Date.now(), v, w: FNG_KO[d[0].value_classification] || '', prev: d[1] ? +d[1].value : null, week: d[7] ? +d[7].value : null };
+  })());
+  if (due('dom', 600e3)) jobs.push((async () => {
+    let v = null;
+    try { v = +(await getJSON('https://api.coingecko.com/api/v3/global')).data.market_cap_percentage.btc; } catch {}
+    let src = 'CoinGecko';
+    // 두 곳은 계산법이 달라 2%p쯤 차이 남. 하루 안에 받은 CoinGecko 값이 있으면 그대로 두고 1분 뒤 다시 시도
+    if (!okPct(v) && mx.dom && mx.dom.src === 'CoinGecko' && Date.now() - mx.dom.at < MC_DAY * 1000) return;
+    if (!okPct(v)) { v = +(await getJSON('https://api.coinpaprika.com/v1/global')).bitcoin_dominance_percentage; src = 'CoinPaprika'; }
+    if (!okPct(v)) throw new Error('dom');
+    // 어제 값은 주지 않아서, 이 휴대폰에서 날마다 받은 값을 모아 비교(출처가 같을 때만)
+    const day = mcToday(), old = mx.dom && Array.isArray(mx.dom.h) ? mx.dom.h.filter(x => x[0] !== day && x[0] > day - 10 * MC_DAY) : [];
+    mx.dom = { at: Date.now(), v, src, h: [...old, [day, v, src]] };
+  })());
+  if (!jobs.length) return;
+  await Promise.allSettled(jobs);
+  store.set('macroX', JSON.stringify(mx));
+  renderMacro();
+}
 // 며칠째인지는 마감된 봉으로만 셈(장중에 선을 잠깐 넘나들어도 날짜가 흔들리지 않게)
 function macroCalc() {
   const today = mcToday(), done = mc.rows.filter(r => r[0] < today), cur = mc.rows.find(r => r[0] >= today);
@@ -2440,14 +2477,21 @@ function renderMacro() {
   if ($('mcMore').hidden) return;
   const row = (x, name) => (x ? `<tr><th>MA${x.n}<small>${name}</small></th><td>${mcMoney(x.now)}</td><td class="${cls(x.gap)}">${pct(x.gap)}</td><td><b class="${x.up ? 'up' : 'down'}">${days(x)}</b>${cross(x)}</td></tr>` : '');
   const mid = a.past.length ? a.past[Math.floor(a.past.length / 2)] : null;
+  const dir = (now, was, gap) => (was == null ? '' : now - was > gap ? ' <i class="up">▲</i>' : was - now > gap ? ' <i class="down">▼</i>' : ' <i class="flat">―</i>');
+  // 이틀 넘게 지난 값은 지금 값처럼 보이지 않게 숨김
+  const fresh = x => (x && Date.now() - x.at < 2 * MC_DAY * 1000 ? x : null);
+  const f = fresh(mx.fng), dm = fresh(mx.dom);
+  const dy = dm && (dm.h.find(x => x[0] === mcToday() - MC_DAY && x[2] === dm.src) || [])[1];
   const tile = (k, v, s) => `<div><small>${k}</small><b>${v}</b><small>${s}</small></div>`;
   set('mcMore', `<table><tbody>${row(a, '단기')}${row(d.b, '중기')}${row(d.c, '장기')}</tbody></table>
     ${mid ? `<p>MA20 ${side(a)}에 머문 기간은 보통 <b>${mid}일</b>, 가장 길게 <b>${a.past[a.past.length - 1]}일</b>이었어요. <small>최근 ${d.total}일 · ${a.past.length}번</small></p>` : ''}
     <div class="mcg">${tile('1년 고점 대비', pct(d.dd), mcMoney(d.hi))}
     ${tile('일봉 RSI', d.rsi == null ? '-' : `${d.rsi.toFixed(1)} <i class="${rc}">${ra} ${rw}</i>`, rd == null ? rz : `${rz} · 어제 ${d.rsiPrev.toFixed(1)}`)}
     ${tile('김프', d.kimp == null ? '-' : pct(d.kimp), '업비트 · 바이낸스')}
-    ${tile('펀딩비', d.fund == null ? '-' : (d.fund * 100).toFixed(3) + '%', d.fund == null ? '' : d.fund >= 0 ? '롱이 숏에 지급' : '숏이 롱에 지급')}</div>
-    <p class="mcn">${mc.src === 'usd' ? '바이낸스 BTCUSDT' : '바이낸스를 받지 못해 업비트 원화'} 기준 · 날짜는 오전 9시에 마감된 봉으로 세요. 매수·매도 신호가 아니에요.</p>`);
+    ${tile('펀딩비', d.fund == null ? '-' : (d.fund * 100).toFixed(3) + '%', d.fund == null ? '' : d.fund >= 0 ? '롱이 숏에 지급' : '숏이 롱에 지급')}
+    ${tile('공포·탐욕 지수', f ? `${f.v}${dir(f.v, f.prev, 0)} <i>${f.w}</i>` : '-', f ? [f.prev == null ? '' : `어제 ${f.prev}`, f.week == null ? '' : `지난주 ${f.week}`].filter(Boolean).join(' · ') : '받지 못했어요')}
+    ${tile('BTC 도미넌스', dm ? `${dm.v.toFixed(1)}%${dir(dm.v, dy, 0.05)}` : '-', dm ? (dy == null ? '전체 코인 중 비중' : `어제 ${dy.toFixed(1)}%`) : '받지 못했어요')}</div>
+    <p class="mcn">${mc.src === 'usd' ? '바이낸스 BTCUSDT' : '바이낸스를 받지 못해 업비트 원화'} 기준 · 날짜는 오전 9시에 마감된 봉으로 세요. 공포·탐욕은 alternative.me, 도미넌스는 ${dm ? dm.src : 'CoinGecko'} 값이에요. 매수·매도 신호가 아니에요.</p>`);
 }
 // 시세가 들어와도 1초에 한 번만 고침
 function macroTick(code) {
@@ -2461,7 +2505,7 @@ function macroOpen(open) {
   renderMacro();
 }
 $('mcBtn').addEventListener('click', () => macroOpen($('mcMore').hidden));
-setInterval(() => { if (!$('vWatch').hidden && document.visibilityState === 'visible') { loadMacro(); renderMacro(); } }, 60000);
+setInterval(() => { if (!$('vWatch').hidden && document.visibilityState === 'visible') { loadMacro(); loadMacroX(); renderMacro(); } }, 60000);
 // ---------- 여러 차트: 종목마다 차트를 위아래로 쌓아 보기 ----------
 // 시간축과 십자선만 맞추고, 가격축·지표는 차트마다 따로(가격대가 달라도 각자 자동으로 맞춤)
 const M_MAX = 8;
@@ -3556,9 +3600,9 @@ loadTickers([...favs(), state.market]);
 connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
-macroOpen(store.get('macroOpen', '0') === '1'); loadMacro();
+macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 42';
+$('ver').textContent = '버전 43';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
