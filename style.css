@@ -439,3 +439,4 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 .mccr{font-style:normal;color:var(--acc);font-size:11px;display:inline-block;margin-left:4px}
 #mcMore td .mccr{display:block;margin:0}
 @media (max-width:420px){.mcg{grid-template-columns:repeat(2,1fr)}}
+.macro i{font-style:normal;font-size:11px}

@@ -2419,7 +2419,7 @@ function macroCalc() {
   };
   const rs = rsi(live, 14), hi = Math.max(price, ...mc.rows.slice(-365).map(r => r[1]));
   const p = prem.map.BTCUSDT;
-  return { price, a: line(20), b: line(50), c: line(200), rsi: rs[rs.length - 1], hi, dd: price / hi - 1, kimp: kimpOf('KRW-BTC'), fund: p && Number.isFinite(p.fund) ? p.fund : null, total: done.length };
+  return { price, a: line(20), b: line(50), c: line(200), rsi: rs[rs.length - 1], rsiPrev: rs[rs.length - 2], hi, dd: price / hi - 1, kimp: kimpOf('KRW-BTC'), fund: p && Number.isFinite(p.fund) ? p.fund : null, total: done.length };
 }
 function renderMacro() {
   const el = $('macro'), on = rowOpt('macro') && !!mc;
@@ -2430,8 +2430,12 @@ function renderMacro() {
     : a.up ? (d.c.up ? '단기·장기 모두 상승' : '단기 반등 · 장기 하락') : (d.c.up ? '단기 조정 · 장기 상승' : '단기·장기 모두 하락');
   const days = x => `${side(x)} ${x.days}일${x.more ? ' 이상' : '째'}`;
   const cross = x => (x.cross ? `<em class="mccr">오늘 ${x.up ? '아래로 이탈' : '위로 돌파'} 중</em>` : '');
+  // 일봉 RSI 방향: 어제 마감 값과 비교(0.5 안쪽 차이는 옆걸음)
+  const rd = d.rsi == null || d.rsiPrev == null ? null : d.rsi - d.rsiPrev;
+  const [ra, rw, rc] = rd == null ? ['', '', 'flat'] : rd > 0.5 ? ['▲', '오르는 중', 'up'] : rd < -0.5 ? ['▼', '내려가는 중', 'down'] : ['―', '옆걸음', 'flat'];
+  const rz = d.rsi == null ? '' : d.rsi >= 70 ? '과매수' : d.rsi <= 30 ? '과매도' : '중립';
   const set = (id, h) => { if ($(id).innerHTML !== h) $(id).innerHTML = h; };
-  set('mcSum', `<span><b>BTC ${mcMoney(d.price)}</b> <small>${mood}</small></span>
+  set('mcSum', `<span><b>BTC ${mcMoney(d.price)}</b> <small>${mood}${d.rsi == null ? '' : ` · RSI ${Math.round(d.rsi)}<i class="${rc}">${ra}</i>`}</small></span>
     <span class="mc2">일봉 MA20 <b>${mcMoney(a.now)}</b> <b class="${a.up ? 'up' : 'down'}">${days(a)}</b> ${cross(a) || `<small>${pct(a.gap)}</small>`}</span>`);
   if ($('mcMore').hidden) return;
   const row = (x, name) => (x ? `<tr><th>MA${x.n}<small>${name}</small></th><td>${mcMoney(x.now)}</td><td class="${cls(x.gap)}">${pct(x.gap)}</td><td><b class="${x.up ? 'up' : 'down'}">${days(x)}</b>${cross(x)}</td></tr>` : '');
@@ -2440,7 +2444,7 @@ function renderMacro() {
   set('mcMore', `<table><tbody>${row(a, '단기')}${row(d.b, '중기')}${row(d.c, '장기')}</tbody></table>
     ${mid ? `<p>MA20 ${side(a)}에 머문 기간은 보통 <b>${mid}일</b>, 가장 길게 <b>${a.past[a.past.length - 1]}일</b>이었어요. <small>최근 ${d.total}일 · ${a.past.length}번</small></p>` : ''}
     <div class="mcg">${tile('1년 고점 대비', pct(d.dd), mcMoney(d.hi))}
-    ${tile('일봉 RSI', d.rsi == null ? '-' : d.rsi.toFixed(1), d.rsi == null ? '' : d.rsi >= 70 ? '과매수' : d.rsi <= 30 ? '과매도' : '중립')}
+    ${tile('일봉 RSI', d.rsi == null ? '-' : `${d.rsi.toFixed(1)} <i class="${rc}">${ra} ${rw}</i>`, rd == null ? rz : `${rz} · 어제 ${d.rsiPrev.toFixed(1)}`)}
     ${tile('김프', d.kimp == null ? '-' : pct(d.kimp), '업비트 · 바이낸스')}
     ${tile('펀딩비', d.fund == null ? '-' : (d.fund * 100).toFixed(3) + '%', d.fund == null ? '' : d.fund >= 0 ? '롱이 숏에 지급' : '숏이 롱에 지급')}</div>
     <p class="mcn">${mc.src === 'usd' ? '바이낸스 BTCUSDT' : '바이낸스를 받지 못해 업비트 원화'} 기준 · 날짜는 오전 9시에 마감된 봉으로 세요. 매수·매도 신호가 아니에요.</p>`);
@@ -3554,7 +3558,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 41';
+$('ver').textContent = '버전 42';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
