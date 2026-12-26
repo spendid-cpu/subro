@@ -1118,7 +1118,7 @@ const SPEC = {
           lines: { conv: { color: '#3dd6ff' }, base: { color: '#f0454f' }, spanA: { color: 'rgba(46,204,113,.8)' }, spanB: { color: 'rgba(255,138,61,.8)' }, lag: { color: 'rgba(199,125,255,.7)' } },
           leg: [['conv', '전환'], ['base', '기준'], ['spanA', '선행1'], ['spanB', '선행2']] },
   csr:  { calc: (a, cs) => cloudSR(cs),
-          lines: { eFast: { color: 'rgba(255,255,255,.95)', lineWidth: 2 }, eSlow: { color: 'rgba(255,255,255,.55)' }, eBig: { color: 'rgba(255,201,60,.75)', lineWidth: 2 },
+          lines: { eFast: { color: 'rgba(255,255,255,.95)', lineWidth: 2 }, eSlow: { color: 'rgba(255,255,255,.55)' }, eBig: { color: 'rgba(176,164,255,.9)', lineWidth: 2, lineStyle: 2 },
                    res: { color: 'rgba(240,69,79,.85)', steps: true, breaks: true }, sup: { color: 'rgba(38,198,178,.85)', steps: true, breaks: true },
                    stp: { color: 'rgba(255,138,61,.9)', breaks: true, lineStyle: 2 }, tgt: { color: 'rgba(61,214,255,.9)', breaks: true, lineStyle: 2 } } },
   psar: { calc: (a, cs) => ({ s: psar(cs, pv('psar', 'st'), pv('psar', 'mx')) }), lines: { s: { color: '#e8ebf0', dots: true } }, leg: [['s', 'SAR']] },
@@ -1174,7 +1174,7 @@ let volS = null;
 // My Cloud SR 표시 옵션(기본: 구름 칠하기·큰 추세·신호·진행 중 거래의 손절/목표만)
 const CSR_OPTS = [
   ['fill', '구름 칠하기', '빠른·느린 구름선 사이를 칠함(위면 초록, 아래면 빨강)', true],
-  ['big', '큰 추세선', '노란 선. 신호 방향을 거르는 기준', true],
+  ['big', '장기 평균선', '보라 점선. 모든 종목에 자동으로 그려짐. 신호 방향을 거르는 기준', true],
   ['risk', '손절·목표선', '진행 중인 거래가 있을 때만 주황·하늘 점선', true],
   ['sr', '지지·저항 계단선', '최근 고점·저점(10봉 확정). 신호 계산엔 그대로 쓰임', false],
   ['breaks', '돌파 표시', '지지·저항이 뚫린 자리의 회색 점', false],
@@ -2833,13 +2833,16 @@ const TOOL_PTS = { trend: 2, hline: 1, fib: 2, box: 2, alert: 1 };
 const isH = it => it.type === 'hline' || it.type === 'alert';
 const TOOL_NAME = { trend: '추세선', hline: '수평선', fib: '피보나치', box: '박스' };
 
+// 위치가 비어 있는 망가진 작도는 거름(하나 때문에 그리기가 멈추지 않게)
+const drawOk = it => !!it && TOOL_PTS[it.type] > 0 && Array.isArray(it.pts) && it.pts.length >= TOOL_PTS[it.type] && it.pts.every(q => q && Number.isFinite(q.p) && (Number.isFinite(q.t) || isH(it)));
 function drawLoad() {
   DRAW.code = state.market;
-  try { DRAW.items = JSON.parse(store.get('draw:' + state.market, '[]')) || []; } catch { DRAW.items = []; }
+  try { DRAW.items = (JSON.parse(store.get('draw:' + state.market, '[]')) || []).filter(drawOk); } catch { DRAW.items = []; }
   DRAW.sel = -1; DRAW.pts = []; DRAW.cur = null; DRAW.tool = null; DRAW.drag = null;
   drawUi();
   // 그린 게 없는 종목으로 오면 화면을 다시 그리지 않아 앞 종목 선이 남아 보이던 문제: 한 번은 꼭 지우고 다시 그림
   dcv.dataset.dirty = 1;
+  dctx.save(); dctx.setTransform(1, 0, 0, 1, 0, 0); dctx.clearRect(0, 0, dcv.width, dcv.height); dctx.restore();
 }
 function drawSave() { store.set('draw:' + DRAW.code, JSON.stringify(DRAW.items)); alertIndex(DRAW.code, DRAW.items); }
 
@@ -2978,8 +2981,8 @@ function drawRender() {
 }
 // 차트가 움직이면 다시 그림(가격 축 자동 맞춤엔 이벤트가 없어 화면에 보일 때 매 프레임 확인)
 (function loop() {
-  if (!$('vChart').hidden && (DRAW.items.length || DRAW.tool || dcv.dataset.dirty || cloudOn())) { drawRender(); delete dcv.dataset.dirty; }
-  requestAnimationFrame(loop);
+  requestAnimationFrame(loop); // 먼저 예약: 그리다 오류가 나도 다음 화면에서 이어짐
+  if (!$('vChart').hidden && (DRAW.items.length || DRAW.tool || dcv.dataset.dirty || cloudOn())) { delete dcv.dataset.dirty; drawRender(); }
 })();
 
 // My Cloud SR 구름: 빠른선과 느린선 사이를 칠함(차트 라이브러리엔 두 선 사이 칠하기가 없어 여기서 그림)
@@ -3012,6 +3015,7 @@ function setTool(tool) {
 }
 function finish(pt, p1) {
   const pts = TOOL_PTS[DRAW.tool] === 1 ? [pt] : [p1 || DRAW.pts[0], pt];
+  if (!drawOk({ type: DRAW.tool, pts })) { DRAW.pts = []; DRAW.cur = null; showToast('차트가 뜬 다음 다시 그려 주세요', 2000); return; }
   DRAW.items.push({ type: DRAW.tool, pts });
   drawSave();
   DRAW.tool = null; DRAW.pts = []; DRAW.cur = null;
@@ -3607,7 +3611,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 44';
+$('ver').textContent = '버전 45';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
