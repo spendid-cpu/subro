@@ -3304,14 +3304,41 @@ function renderPaper() {
   renderPaperPos();
   if (pf.tab === 'acct') renderAcct();
 }
+// 지금 가격: 실시간 시세 → 없으면 보고 있는 차트의 마지막 봉
+function paperPx(code) {
+  const t = state.tickers[code];
+  if (t && t.price) return t.price;
+  return code === state.market && state.candles.length ? state.candles[state.candles.length - 1].close : null;
+}
+function paperClose(code, frac) {
+  if (!P.pos[code]) return;
+  const px = paperPx(code);
+  if (!px) { showToast('현재가를 받는 중이에요. 잠시 뒤 다시 눌러 주세요', 2500); return; }
+  closePos(code, px, frac, 'manual');
+  showToast(`${labelOf(code)} ${frac < 1 ? '절반 ' : ''}정리했어요 · ${signed(code, P.hist[0].net)}`, 2500);
+  paperSave(); paperChanged();
+}
+let posSig = '';
 function renderPaperPos() {
-  const code = state.market, pos = P.pos[code], t = state.tickers[code];
+  const code = state.market, pos = P.pos[code], px = paperPx(code), t = px ? { price: px } : null;
+  // 시세만 바뀐 거면 숫자만 고침. 통째로 다시 그리면 누르고 있던 청산 버튼이 사라져 클릭이 무시됨
+  const sig = JSON.stringify([code, pos, P.orders.filter(o => o.code === code)]);
+  if (sig === posSig && $('pfPos').innerHTML) {
+    const live = $('pfPos').querySelector('.pposh span'), now = $('pfPos').querySelector('.pnow');
+    if (pos && t && live && now) {
+      const u = upnl(pos, px);
+      live.className = cls(u); live.textContent = `${signed(code, u)} (${pct(u / pos.margin)})`;
+      now.textContent = fmtP(code, px);
+    }
+    return;
+  }
+  posSig = sig;
   let h = '';
   if (pos) {
     const u = t ? upnl(pos, t.price) : 0;
     h += `<div class="ppos">
       <div class="pposh"><b class="${pos.side === 1 ? 'up' : 'down'}">${pos.side === 1 ? '롱' : '숏'} ×${pos.lev}</b><span class="${cls(u)}">${signed(code, u)} (${pct(u / pos.margin)})</span></div>
-      <dl><dt>진입가</dt><dd>${fmtP(code, pos.entry)}</dd><dt>현재가</dt><dd>${t ? fmtP(code, t.price) : '-'}</dd>
+      <dl><dt>진입가</dt><dd>${fmtP(code, pos.entry)}</dd><dt>현재가</dt><dd class="pnow">${t ? fmtP(code, t.price) : '-'}</dd>
       <dt>증거금</dt><dd>${fmtMoney(code, pos.margin)}</dd><dt>청산가</dt><dd>${pos.lev > 1 ? fmtP(code, liqOf(pos)) : '없음'}</dd>
       <dt>손절</dt><dd>${pos.sl ? fmtP(code, pos.sl) : '-'}</dd><dt>익절</dt><dd>${pos.tp ? fmtP(code, pos.tp) : '-'}</dd></dl>
       <div class="pbtns"><button data-pclose="0.5" class="ghost">50% 청산</button><button data-pclose="1" class="solid">전체 청산</button></div>
@@ -3332,17 +3359,19 @@ function renderAcct() {
   const done = P.hist, win = done.filter(h => h.net > 0).length;
   const pos = Object.entries(P.pos).map(([code, p]) => {
     const t = state.tickers[code], u = t ? upnl(p, t.price) : 0;
-    return `<li><button data-pgo="${esc(code)}">${esc(labelOf(code))}</button><span class="${p.side === 1 ? 'up' : 'down'}">${p.side === 1 ? '롱' : '숏'}×${p.lev}</span><span class="${cls(u)}">${pct(u / p.margin)}</span></li>`;
+    return `<li><button data-pgo="${esc(code)}">${esc(labelOf(code))}</button><span class="${p.side === 1 ? 'up' : 'down'}">${p.side === 1 ? '롱' : '숏'}×${p.lev}</span><span class="${cls(u)}">${pct(u / p.margin)}</span><button data-pcloseof="${esc(code)}" class="ghost pcl">정리</button></li>`;
   }).join('');
   const hist = done.slice(0, 50).map(h => `<li><span>${esc(labelOf(h.code))} <small class="${h.side === 1 ? 'up' : 'down'}">${h.side === 1 ? '롱' : '숏'}×${h.lev}</small></span><span><small>${REASON[h.reason] || ''}</small></span><span class="${cls(h.net)}">${signed(h.code, h.net)}</span></li>`).join('');
   $('pfAcct').innerHTML = `
     ${rows}
     <p class="pstat">거래 ${done.length}건 · 승률 ${done.length ? Math.round(win / done.length * 100) : 0}%</p>
-    ${pos ? `<h3>보유 포지션</h3><ul class="plist">${pos}</ul>` : ''}
+    ${pos ? `<h3>보유 포지션</h3><ul class="plist plpos">${pos}</ul>` : ''}
+    <label class="pmk"><input type="checkbox" id="pfMarks" ${store.get('paperMarks', '1') === '1' ? 'checked' : ''}> 차트에 매매한 자리 표시</label>
     <h3>거래 기록</h3>${hist ? `<ul class="plist">${hist}</ul>` : '<p class="hint2">아직 끝난 거래가 없어요.</p>'}
     <button id="pfReset" class="ghost preset">가상 계좌 처음부터 다시(원화 1,000만 원 · 1만 USDT)</button>`;
 }
 $('paperDlg').addEventListener('input', e => {
+  if (e.target.id === 'pfMarks') { store.set('paperMarks', e.target.checked ? '1' : '0'); if (state.lastInd) setMarks(state.lastInd); return; }
   if (e.target.id === 'pfLev') { pf.lev = +e.target.value; store.set('paperLev', String(pf.lev)); }
   renderPaper();
 });
@@ -3393,12 +3422,9 @@ $('paperDlg').addEventListener('click', async e => {
     return;
   }
   if (b.dataset.pclose) {
-    const t = state.tickers[code];
-    if (!t || !P.pos[code]) return;
-    closePos(code, t.price, +b.dataset.pclose, 'manual');
-    showToast(`청산 · ${signed(code, P.hist[0].net)}`, 2500);
-    paperSave(); paperChanged(); return;
+    paperClose(code, +b.dataset.pclose); return;
   }
+  if (b.dataset.pcloseof) { paperClose(b.dataset.pcloseof, 1); return; }
   if (b.dataset.pcancel) {
     const o = P.orders.find(x => x.id === +b.dataset.pcancel);
     if (!o) return;
@@ -3434,7 +3460,7 @@ connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 39';
+$('ver').textContent = '버전 40';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

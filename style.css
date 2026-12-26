@@ -411,3 +411,9 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 .wlhead .c-name,.wlhead .c-px{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .wlhead .srt{font-style:normal;color:var(--acc);font-weight:700;font-size:11px}
 .wlhead .c-px .srt{display:block}
+.plist .pcl{padding:6px 12px;min-height:34px;border:1px solid var(--line);border-radius:8px;font-size:12px;color:var(--ink)}
+.pmk{display:flex;align-items:center;gap:8px;min-height:40px;font-size:13px;color:var(--mut)}
+.pmk input{accent-color:var(--acc)}
+.plist.plpos li{grid-template-columns:1fr auto auto auto}
+.plist li .pcl{border:1px solid var(--line);padding:6px 12px;font-size:12px}
+#pfPos:not(:empty){margin-bottom:12px}
