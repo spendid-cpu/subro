@@ -266,6 +266,7 @@ function fmtUsd(v) {
 const fmtTurnover = (code, v) => (quoteOf(code) === 'KRW' ? fmtKrw(v) + '원' : fmtUsd(v));
 const cls = r => (r > 0 ? 'up' : r < 0 ? 'down' : 'flat');
 const pct = r => (r > 0 ? '+' : '') + (r * 100).toFixed(2) + '%';
+const pctT = t => pct(t.rate) + (t.r24 ? ' 24h' : ''); // 오늘 기준을 모를 때만 24h 표시
 const signedP = (code, v, ref) => (v > 0 ? '+' : '') + fmt(v, pdec(code, ref));
 
 // 심볼마다 고정된 색의 동그라미 아이콘
@@ -426,7 +427,7 @@ function priceCell(code) {
   const t = state.tickers[code];
   if (!t) return '<div class="px"><b>-</b><small class="flat">&nbsp;</small></div>';
   const c = cls(t.rate);
-  return `<div class="px"><b class="${c}">${fmtP(code, t.price)}</b><small class="${c}"><span class="chgamt">${signedP(code, t.change, t.price)}</span><span>${pct(t.rate)}</span></small>${extraLine(code)}</div>`;
+  return `<div class="px"><b class="${c}">${fmtP(code, t.price)}</b><small class="${c}"><span class="chgamt">${signedP(code, t.change, t.price)}</span><span>${pctT(t)}</span></small>${extraLine(code)}</div>`;
 }
 function nameCell(code) {
   const main = exOf(code) === 'binance'
@@ -1733,7 +1734,32 @@ function onBinanceKline(s, k) {
 }
 
 // ---------- 시세 ----------
+// 바이낸스 시세의 등락률은 '24시간 전 대비'라 업비트(오전 9시 기준 전일 대비)와 부호까지 다를 수 있음.
+// 오늘 일봉의 시가(오전 9시 가격)를 받아 업비트와 같은 기준으로 바꿈. 아직 모르면 24시간 값에 24h 표시를 붙임
+const dayO = {}; // code → { day, open, high, low }
+const utcDay = () => Math.floor(Date.now() / 86400e3) * 86400e3;
+function setDayO(code, day, open, high, low) {
+  if (!(open > 0) || (dayO[code] && dayO[code].day > day)) return;
+  const was = dayO[code];
+  dayO[code] = { day, open, high, low };
+  if ((!was || was.day !== day) && state.tickers[code]) applyTicker(state.tickers[code]);
+}
+function dayFix(t) {
+  if (exOf(t.code) !== 'binance') return t;
+  const d = dayO[t.code];
+  if (!d || d.day !== utcDay()) return { ...t, r24: true };
+  d.high = Math.max(d.high, t.price); d.low = Math.min(d.low, t.price);
+  return { ...t, r24: false, change: t.price - d.open, rate: t.price / d.open - 1, high: d.high, low: d.low };
+}
+async function loadDayO(codes) {
+  const need = codes.filter(c => !dayO[c] || dayO[c].day !== utcDay());
+  await Promise.allSettled(need.map(async c => {
+    const k = (await getJSON(`${BINANCE}/klines?symbol=${encodeURIComponent(c.slice(3))}&interval=1d&limit=1`))[0];
+    setDayO(c, k[0], +k[1], +k[2], +k[3]);
+  }));
+}
 function applyTicker(t) {
+  t = dayFix(t);
   const code = t.code;
   const prev = state.tickers[code];
   state.tickers[code] = t;
@@ -1746,7 +1772,7 @@ function applyTicker(t) {
   $('price').textContent = fmtP(code, t.price);
   $('price').className = 'price ' + cls(t.rate);
   const chg = $('chg');
-  chg.textContent = `${pct(t.rate)}  ${signedP(code, t.change, t.price)}`;
+  chg.textContent = `${pctT(t)}  ${signedP(code, t.change, t.price)}`;
   chg.className = 'chg ' + cls(t.rate);
   $('hi').textContent = fmtP(code, t.high);
   $('lo').textContent = fmtP(code, t.low);
@@ -1756,6 +1782,7 @@ function applyTicker(t) {
 async function loadTickers(codes) {
   const mine = [...new Set(codes)].filter(c => exOf(c) === 'binance');
   if (!mine.length) return;
+  loadDayO(mine);
   try { (await EX.binance.tickers(mine)).forEach(applyTicker); } catch {}
 }
 
@@ -1835,9 +1862,9 @@ const sockets = {
   },
   binance: {
     list() {
-      const streams = watched('binance').map(c => c.slice(3).toLowerCase() + '@ticker');
+      const streams = watched('binance').flatMap(c => [c.slice(3).toLowerCase() + '@ticker', c.slice(3).toLowerCase() + '@kline_1d']);
       if (streams.length && exOf(state.market) === 'binance') streams.push(state.market.slice(3).toLowerCase() + '@kline_' + state.tf.id);
-      return streams;
+      return [...new Set(streams)];
     },
     url() {
       const streams = this.list();
@@ -1856,7 +1883,10 @@ const sockets = {
       const d = m.data || m;
       if (d.E) lagSample(S, Date.now() - d.E);
       if (d.e === '24hrTicker') applyTicker({ code: 'BN:' + d.s, price: +d.c, change: +d.p, rate: +d.P / 100, high: +d.h, low: +d.l, turnover: +d.q });
-      else if (d.e === 'kline') onBinanceKline(d.s, d.k);
+      else if (d.e === 'kline') {
+        if (d.k.i === '1d') setDayO('BN:' + d.s, d.k.t, +d.k.o, +d.k.h, +d.k.l);
+        onBinanceKline(d.s, d.k);
+      }
     },
     ping: null,
   },
@@ -2126,7 +2156,7 @@ function renderList() {
   $('list').innerHTML = rows.length ? rows.slice(0, 300).map(m => {
     const t = state.tickers[m.code];
     const on = favs().includes(m.code);
-    const right = t ? `<span class="${cls(t.rate)}" style="text-align:right">${fmtP(m.code, t.price)}<br><small class="${cls(t.rate)}">${pct(t.rate)}</small></span>` : '';
+    const right = t ? `<span class="${cls(t.rate)}" style="text-align:right">${fmtP(m.code, t.price)}<br><small class="${cls(t.rate)}">${pctT(t)}</small></span>` : '';
     const left = ex === 'binance'
       ? `<span>${esc(m.label)}<br><small>${esc(m.name)}</small></span>`
       : `<span>${esc(m.name)}<br><small>${esc(m.label)}/KRW</small></span>`;
@@ -2736,7 +2766,7 @@ function mTicker(t) {
   const o = M.charts.get(t.code);
   if (!o) return;
   const px = o.el.querySelector('.mpx'), c0 = cls(t.rate);
-  px.innerHTML = `<b class="${c0}">${fmtP(t.code, t.price)}</b><small class="${c0}">${pct(t.rate)}</small>`;
+  px.innerHTML = `<b class="${c0}">${fmtP(t.code, t.price)}</b><small class="${c0}">${pctT(t)}</small>`;
   if (!o.cs.length || o.tf !== state.tf.id || !multiOpen()) return;
   // 실시간 체결 대신 현재가로 마지막 봉을 이어 그림(새 봉의 거래량은 0부터 시작하지 않고 표시만 생략)
   const time = bucket(Math.floor(Date.now() / 1000)), last = o.cs[o.cs.length - 1];
@@ -3611,7 +3641,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 45';
+$('ver').textContent = '버전 46';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
