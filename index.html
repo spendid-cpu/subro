@@ -25,6 +25,10 @@
       <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" fill="none"/></svg>
     </button>
   </header>
+  <div id="macro" class="macro" hidden>
+    <button id="mcBtn" aria-expanded="false" aria-controls="mcMore"><span id="mcSum"></span><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></button>
+    <div id="mcMore" hidden></div>
+  </div>
   <div id="installBar" class="installbar" hidden>
     <a href="download/">SUBRO를 앱으로 설치하기<span aria-hidden="true"> →</span></a>
     <button id="installBarClose" class="ghost icon" aria-label="설치 안내 닫기">✕</button>
@@ -181,7 +185,8 @@
       <p class="hint2" style="margin:4px 0 0">가격 알림은 작도 도구의 🔔로 차트에 선을 그어 걸어요. 앱이 켜져 있을 때(화면을 꺼도 잠시 동안) 울려요.</p>
     </fieldset>
     <fieldset id="rowOpts" class="rowopts">
-      <legend>관심종목 줄에 보여 줄 것</legend>
+      <legend>관심종목 화면에 보여 줄 것</legend>
+      <label><input type="checkbox" data-opt="macro"> 맨 위에 비트코인 큰 흐름 <small>(일봉 MA20·50·200)</small></label>
       <label><input type="checkbox" data-opt="spark"> 미니 차트 <small>(최근 흐름, 지금 차트 간격 기준)</small></label>
       <label><input type="checkbox" data-opt="turnover"> 거래대금(24시간)</label>
       <label><input type="checkbox" data-opt="kimp"> 김프 · 펀딩비 <small>(업비트는 김치 프리미엄, 바이낸스는 펀딩비)</small></label>

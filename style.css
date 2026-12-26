@@ -417,3 +417,25 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 .plist.plpos li{grid-template-columns:1fr auto auto auto}
 .plist li .pcl{border:1px solid var(--line);padding:6px 12px;font-size:12px}
 #pfPos:not(:empty){margin-bottom:12px}
+/* 비트코인 큰 흐름 */
+.macro{flex:none;margin:0 12px 8px;background:var(--panel);border:1px solid var(--line);border-radius:10px;font-variant-numeric:tabular-nums}
+.macro small{color:var(--mut);font-size:11px;font-weight:400}
+#mcBtn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:none;border:0;color:var(--ink);padding:7px 12px;text-align:left}
+#mcSum{flex:1;font-size:13px;line-height:1.45}
+#mcSum>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mcSum .mc2{font-size:12px}
+#mcBtn svg{flex:none;color:var(--mut);transition:transform .15s}
+#mcBtn[aria-expanded=true] svg{transform:rotate(180deg)}
+#mcMore{padding:0 12px 10px;font-size:12px;border-top:1px solid var(--line)}
+#mcMore table{width:100%;border-collapse:collapse}
+#mcMore th,#mcMore td{padding:7px 0;text-align:right;border-bottom:1px solid var(--line);font-weight:400}
+#mcMore th{text-align:left;font-weight:700}
+#mcMore th small{margin-left:4px}
+#mcMore p{margin:8px 0;line-height:1.5}
+#mcMore .mcn{color:var(--mut);font-size:11px;margin-bottom:0}
+.mcg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.mcg>div{display:flex;flex-direction:column;gap:2px;background:var(--bg);border-radius:8px;padding:7px 8px}
+.mcg b{font-size:13px}
+.mccr{font-style:normal;color:var(--acc);font-size:11px;display:inline-block;margin-left:4px}
+#mcMore td .mccr{display:block;margin:0}
+@media (max-width:420px){.mcg{grid-template-columns:repeat(2,1fr)}}

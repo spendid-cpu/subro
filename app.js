@@ -1737,6 +1737,7 @@ function applyTicker(t) {
   mTicker(t);
   paperTick(code, t.price);
   alertTick(code, t.price);
+  macroTick(code);
   if (code !== state.market) return;
   $('price').textContent = fmtP(code, t.price);
   $('price').className = 'price ' + cls(t.rate);
@@ -1809,7 +1810,7 @@ async function prefetchTfs(code) {
 
 // ---------- 실시간(WebSocket) ----------
 // 거래소마다 소켓 하나: 지금 폴더의 종목과 보고 있는 종목의 시세, 보고 있는 종목의 체결(업비트) 또는 봉(바이낸스)
-const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : []), ...paperCodes(), ...Object.keys(ALERTS), ...(ex === 'upbit' && rowOpt('kimp') && favs().some(c => exOf(c) === 'upbit') ? ['KRW-USDT'] : [])])].filter(c => exOf(c) === ex);
+const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : []), ...paperCodes(), ...Object.keys(ALERTS), ...(rowOpt('macro') ? ['BN:BTCUSDT', 'KRW-BTC', 'KRW-USDT'] : []), ...(ex === 'upbit' && rowOpt('kimp') && favs().some(c => exOf(c) === 'upbit') ? ['KRW-USDT'] : [])])].filter(c => exOf(c) === ex);
 const sockets = {
   upbit: {
     url: () => (watched('upbit').length ? UPBIT_WS : null),
@@ -2241,7 +2242,7 @@ $('setClose').addEventListener('click', () => $('setDlg').close());
 // 관심종목 줄 표시 항목
 document.querySelectorAll('#rowOpts input[data-opt]').forEach(i => {
   i.checked = rowOpt(i.dataset.opt);
-  i.addEventListener('change', () => { setRowOpt(i.dataset.opt, i.checked); renderWatch(); loadPremium(); resubscribe(); });
+  i.addEventListener('change', () => { setRowOpt(i.dataset.opt, i.checked); renderWatch(); loadPremium(); loadMacro(); renderMacro(); resubscribe(); });
 });
 $('proxySave').addEventListener('click', async () => {
   const v = $('proxyIn').value.trim().replace(/\/+$/, '');
@@ -2331,7 +2332,7 @@ function sigBadge(code) {
 // 바이낸스 선물 전체 표시가·펀딩비(요청 1번에 전 종목) → 바이낸스 줄은 펀딩비, 업비트 줄은 김프 계산에 씀
 const prem = { at: 0, map: {} };
 async function loadPremium() {
-  if (!(rowOpt('kimp') || rowOpt('turnover')) || !navigator.onLine) return;
+  if (!(rowOpt('kimp') || rowOpt('turnover') || rowOpt('macro')) || !navigator.onLine) return;
   if (Date.now() - prem.at < 50000) return;
   prem.at = Date.now();
   try {
@@ -2340,6 +2341,7 @@ async function loadPremium() {
     for (const r of rows) map[r.symbol] = { mark: +r.markPrice, fund: +r.lastFundingRate };
     prem.map = map;
     favs().forEach(c => updateRow(c));
+    renderMacro();
   } catch { prem.at = 0; }
 }
 setInterval(() => { if (!$('vWatch').hidden && document.visibilityState === 'visible') loadPremium(); }, 60000);
@@ -2365,6 +2367,97 @@ function extraLine(code) {
   return parts.length ? `<small class="ex">${parts.join('')}</small>` : '';
 }
 
+
+// ---------- 비트코인 큰 흐름(관심종목 맨 위) ----------
+// 바이낸스 BTCUSDT 일봉(달러) 기준. 바이낸스를 못 받으면 업비트 원화로 대신함
+const MC_DAY = 86400;
+let mc = null, mcBusy = false, mcTry = 0, mcTimer = null;
+try { mc = JSON.parse(store.get('macro', 'null')); if (!mc || !Array.isArray(mc.rows) || mc.rows.length < 60) mc = null; } catch { mc = null; }
+const mcToday = () => Math.floor(Date.now() / 1000 / MC_DAY) * MC_DAY;
+const mcMoney = v => (mc.src === 'usd' ? '$' + Math.round(v).toLocaleString('en-US') : Math.round(v).toLocaleString('ko-KR') + '원');
+async function loadMacro() {
+  if (!rowOpt('macro') || mcBusy || !navigator.onLine || Date.now() - mcTry < 60000) return;
+  if (mc && mc.day === mcToday() && Date.now() - mc.at < (mc.src === 'usd' ? 3600e3 : 600e3)) return;
+  mcBusy = true; mcTry = Date.now();
+  const tf = TF.find(t => t.id === '1d');
+  const save = (src, rows) => {
+    mc = { src, at: Date.now(), day: mcToday(), rows: rows.map(r => [r.t, r.high, r.close]) };
+    store.set('macro', JSON.stringify(mc));
+  };
+  try { save('usd', await EX.binance.candles('BN:BTCUSDT', tf)); }
+  catch {
+    // 달러로 받아 둔 게 하루 안쪽이면 그대로 쓰고, 없으면 업비트로
+    if (!(mc && mc.src === 'usd' && Date.now() - mc.at < MC_DAY * 1000)) {
+      try {
+        let rows = await EX.upbit.candles('KRW-BTC', tf);
+        // 업비트는 한 번에 200개라, 요청 제한이 넉넉한 중계 서버를 쓸 때만 더 받음
+        for (let k = 0; k < 2 && proxyBase && !proxyDown && rows.length; k++) rows = [...await EX.upbit.candles('KRW-BTC', tf, rows[0].t), ...rows];
+        save('krw', rows);
+      } catch {}
+    }
+  }
+  mcBusy = false;
+  renderMacro();
+}
+// 며칠째인지는 마감된 봉으로만 셈(장중에 선을 잠깐 넘나들어도 날짜가 흔들리지 않게)
+function macroCalc() {
+  const today = mcToday(), done = mc.rows.filter(r => r[0] < today), cur = mc.rows.find(r => r[0] >= today);
+  const t = state.tickers[mc.src === 'usd' ? 'BN:BTCUSDT' : 'KRW-BTC'];
+  const price = (t && t.price) || (cur || done[done.length - 1])[2];
+  const dc = done.map(r => r[2]), live = [...dc, price];
+  const line = n => {
+    if (live.length < n + 1) return null;
+    const m = sma(dc, n), sides = [];
+    m.forEach((v, i) => { if (v != null) sides.push(dc[i] > v); });
+    const up = sides[sides.length - 1], runs = [];
+    let len = 1;
+    for (let i = 1; i < sides.length; i++) { if (sides[i] === sides[i - 1]) len++; else { runs.push([sides[i - 1], len]); len = 1; } }
+    // 맨 앞 구간은 시작을 모르고, 지금 구간은 안 끝나서 비교에서 뺌
+    const past = runs.slice(1).filter(r => r[0] === up).map(r => r[1]).sort((a, b) => a - b);
+    const now = sma(live, n)[live.length - 1];
+    return { n, now, up, days: len, more: !runs.length, gap: price / now - 1, cross: (price > now) !== up, past };
+  };
+  const rs = rsi(live, 14), hi = Math.max(price, ...mc.rows.slice(-365).map(r => r[1]));
+  const p = prem.map.BTCUSDT;
+  return { price, a: line(20), b: line(50), c: line(200), rsi: rs[rs.length - 1], hi, dd: price / hi - 1, kimp: kimpOf('KRW-BTC'), fund: p && Number.isFinite(p.fund) ? p.fund : null, total: done.length };
+}
+function renderMacro() {
+  const el = $('macro'), on = rowOpt('macro') && !!mc;
+  el.hidden = !on;
+  if (!on) return;
+  const d = macroCalc(), a = d.a, side = x => (x.up ? '위' : '아래');
+  const mood = !d.c ? (a.up ? '단기 상승' : '단기 하락')
+    : a.up ? (d.c.up ? '단기·장기 모두 상승' : '단기 반등 · 장기 하락') : (d.c.up ? '단기 조정 · 장기 상승' : '단기·장기 모두 하락');
+  const days = x => `${side(x)} ${x.days}일${x.more ? ' 이상' : '째'}`;
+  const cross = x => (x.cross ? `<em class="mccr">오늘 ${x.up ? '아래로 이탈' : '위로 돌파'} 중</em>` : '');
+  const set = (id, h) => { if ($(id).innerHTML !== h) $(id).innerHTML = h; };
+  set('mcSum', `<span><b>BTC ${mcMoney(d.price)}</b> <small>${mood}</small></span>
+    <span class="mc2">일봉 MA20 <b>${mcMoney(a.now)}</b> <b class="${a.up ? 'up' : 'down'}">${days(a)}</b> ${cross(a) || `<small>${pct(a.gap)}</small>`}</span>`);
+  if ($('mcMore').hidden) return;
+  const row = (x, name) => (x ? `<tr><th>MA${x.n}<small>${name}</small></th><td>${mcMoney(x.now)}</td><td class="${cls(x.gap)}">${pct(x.gap)}</td><td><b class="${x.up ? 'up' : 'down'}">${days(x)}</b>${cross(x)}</td></tr>` : '');
+  const mid = a.past.length ? a.past[Math.floor(a.past.length / 2)] : null;
+  const tile = (k, v, s) => `<div><small>${k}</small><b>${v}</b><small>${s}</small></div>`;
+  set('mcMore', `<table><tbody>${row(a, '단기')}${row(d.b, '중기')}${row(d.c, '장기')}</tbody></table>
+    ${mid ? `<p>MA20 ${side(a)}에 머문 기간은 보통 <b>${mid}일</b>, 가장 길게 <b>${a.past[a.past.length - 1]}일</b>이었어요. <small>최근 ${d.total}일 · ${a.past.length}번</small></p>` : ''}
+    <div class="mcg">${tile('1년 고점 대비', pct(d.dd), mcMoney(d.hi))}
+    ${tile('일봉 RSI', d.rsi == null ? '-' : d.rsi.toFixed(1), d.rsi == null ? '' : d.rsi >= 70 ? '과매수' : d.rsi <= 30 ? '과매도' : '중립')}
+    ${tile('김프', d.kimp == null ? '-' : pct(d.kimp), '업비트 · 바이낸스')}
+    ${tile('펀딩비', d.fund == null ? '-' : (d.fund * 100).toFixed(3) + '%', d.fund == null ? '' : d.fund >= 0 ? '롱이 숏에 지급' : '숏이 롱에 지급')}</div>
+    <p class="mcn">${mc.src === 'usd' ? '바이낸스 BTCUSDT' : '바이낸스를 받지 못해 업비트 원화'} 기준 · 날짜는 오전 9시에 마감된 봉으로 세요. 매수·매도 신호가 아니에요.</p>`);
+}
+// 시세가 들어와도 1초에 한 번만 고침
+function macroTick(code) {
+  if (mcTimer || !mc || $('vWatch').hidden || !['BN:BTCUSDT', 'KRW-BTC', 'KRW-USDT'].includes(code)) return;
+  mcTimer = setTimeout(() => { mcTimer = null; renderMacro(); }, 1000);
+}
+function macroOpen(open) {
+  $('mcMore').hidden = !open;
+  $('mcBtn').setAttribute('aria-expanded', String(open));
+  store.set('macroOpen', open ? '1' : '0');
+  renderMacro();
+}
+$('mcBtn').addEventListener('click', () => macroOpen($('mcMore').hidden));
+setInterval(() => { if (!$('vWatch').hidden && document.visibilityState === 'visible') { loadMacro(); renderMacro(); } }, 60000);
 // ---------- 여러 차트: 종목마다 차트를 위아래로 쌓아 보기 ----------
 // 시간축과 십자선만 맞추고, 가격축·지표는 차트마다 따로(가격대가 달라도 각자 자동으로 맞춤)
 const M_MAX = 8;
@@ -3459,8 +3552,9 @@ loadTickers([...favs(), state.market]);
 connect();
 setTimeout(prefetchFavs, 1500);
 loadPremium();
+macroOpen(store.get('macroOpen', '0') === '1'); loadMacro();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 40';
+$('ver').textContent = '버전 41';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
