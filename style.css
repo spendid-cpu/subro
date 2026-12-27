@@ -453,3 +453,5 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 .fitbtn{position:absolute;z-index:6;display:flex;align-items:center;gap:5px;min-height:40px;padding:0 13px 0 10px;border-radius:20px;border:1px solid var(--acc);background:rgba(16,19,24,.92);color:var(--acc);font-size:13px;font-weight:700;touch-action:manipulation}
 .fitbtn[hidden],#mFit[hidden]{display:none}
 #mFit{color:var(--acc)}
+/* 두 손가락·두 번 두드리기로 앱 화면 전체가 확대되지 않게(차트 확대는 차트가 따로 처리) */
+html,body{touch-action:pan-x pan-y}

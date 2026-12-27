@@ -3675,6 +3675,8 @@ $('mFit').addEventListener('click', fitMulti);
 // 차트를 빠르게 두 번 두드려도 원위치(그리는 중이거나 작도를 고른 상태면 제외)
 chart.subscribeDblClick(() => { if (!DRAW.tool && DRAW.sel < 0 && viewMoved(chart, state.candles.length)) fitChart(); });
 setInterval(() => { if (document.visibilityState === 'visible') fitCheck(); }, 300);
+// 아이폰은 위 설정을 무시할 수 있어 화면 확대 동작을 직접 막음
+addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
 // ---------- 시작 ----------
 renderTF();
 buildIndicators();
@@ -3690,7 +3692,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 47';
+$('ver').textContent = '버전 48';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
