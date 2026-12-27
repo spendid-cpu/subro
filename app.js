@@ -225,7 +225,22 @@ const EX = {
 };
 
 // 업비트 웹소켓에서 현재 시세를 한 번만 받아 오는 짧은 연결(검색 목록용)
-function upbitSnapshot(codes) {
+// 여러 종목의 현재 시세 한 번에. 업비트가 브라우저의 웹소켓 연결을 10초에 한 번쯤만 받아 줘서(실시간 연결과 겹치면 429)
+// 중계 서버로 먼저 받고, 안 되면 웹소켓으로
+async function upbitSnapshot(codes) {
+  if (proxyBase && !proxyDown && codes.length) {
+    const get = async cs => (await viaProxy('/ticker?markets=' + encodeURIComponent([...cs].sort().join(',')))).map(m => EX.upbit.norm({ ...m, code: m.market }));
+    try { return await get(codes); } catch {}
+    // 상장 폐지된 종목이 섞이면 전체가 거절됨 → 지금 거래 중인 종목만 골라 다시
+    try {
+      const live = new Set((await viaProxy('/market/all?is_details=true&t=' + Math.floor(Date.now() / 600000))).map(m => m.market));
+      const ok = codes.filter(c => live.has(c));
+      if (ok.length) return await get(ok);
+    } catch {}
+  }
+  return upbitSnapWs(codes);
+}
+function upbitSnapWs(codes) {
   return new Promise(resolve => {
     const got = new Map();
     let ws;
@@ -2965,7 +2980,7 @@ async function loadPicks(force) {
     let btc7 = null, btc = null;
     if (by['KRW-BTC']) { const b = (await pkBars('KRW-BTC')).c; btc = [...b, by['KRW-BTC'].price]; if (b.length > 7) btc7 = by['KRW-BTC'].price / b[b.length - 7] - 1; }
     // 처음엔 100개쯤 받아야 해서 셋씩 나란히 받아 둠(못 받은 건 아래에서 한 번 더)
-    await Promise.all([0, 1, 2].map(async k => { for (let i = k; i < ok.length; i += 3) { try { await pkBars(ok[i].code); } catch { return; } } }));
+    await Promise.all([0, 1, 2].map(async k => { for (let i = k; i < ok.length; i += 3) { try { await pkBars(ok[i].code); } catch { await sleep(1500); } } }));
     const got = [], low = [], trd = [];
     let bad = 0, rank = 0;
     for (const t of ok) {
@@ -2975,7 +2990,7 @@ async function loadPicks(force) {
         const q = trdWhy(b, t.price, t.turnover);
         if (q) trd.push({ code: t.code, v: t.turnover, ...q });
         if (t.code !== 'KRW-BTC' && t.turnover >= PK_MIN && rank++ < PK_SCAN) { const w = pickWhy(b, t.price, t.turnover, t.rate, btc7); if (w && w.score >= 2) got.push({ code: t.code, v: t.turnover, ...w }); }
-      } catch { if (++bad > 5) throw new Error('relay'); }
+      } catch { if (++bad > 15) throw new Error('relay'); }
     }
     low.sort((a, b) => b.star - a.star || (a.star ? b.n - a.n : 0) || a.rsi - b.rsi);
     LOW.items = low.map(x => x.code);
@@ -4246,7 +4261,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 55';
+$('ver').textContent = '버전 56';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
