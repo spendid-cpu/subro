@@ -39,6 +39,7 @@
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
     </button>
   </div>
+  <p id="lowNote" class="picknote" hidden>업비트 일봉 RSI가 35 이하인 코인을 낮은 순서로 모았어요. <b>바닥이라는 뜻은 아니에요.</b> 지난 1년 기록에서는 이런 코인이 30일 뒤 오른 경우가 28%로, 전체(30%)와 비슷했어요.</p>
   <p id="pickNote" class="picknote" hidden>업비트에서 지금 눈에 띄게 움직이는 코인이에요. <b>사라는 뜻이 아니에요.</b> 유의 종목은 뺐어요. 지난 1년 기록에서는 이런 코인이 7일 뒤 평균보다 덜 올랐어요.</p>
   <div class="wlhead" id="wlhead"><span class="c-name">종목</span><span class="c-spark">흐름</span><span class="c-px">현재가 · 전일 대비<small>거래대금 · 김프/펀딩</small></span></div>
   <p id="gestureTip" class="tip" hidden>
@@ -139,7 +140,7 @@
 <dialog id="flagDlg" class="dlg flagdlg" aria-labelledby="flagTitle">
   <div class="dlghead"><b id="flagTitle"></b><button class="close" data-flagclose="1">닫기</button></div>
   <ul id="flagBody"></ul>
-  <p class="hint2">업비트가 알려 주는 표시를 그대로 옮겼어요. 몇 분 늦을 수 있어요.</p>
+  <div id="supBody"></div>
 </dialog>
 <div id="status" class="status" aria-live="polite" aria-label="실시간 연결 상태"></div>
 <nav class="tabs" aria-label="화면">
@@ -198,6 +199,7 @@
     <fieldset id="rowOpts" class="rowopts">
       <legend>관심종목 화면에 보여 줄 것</legend>
       <label><input type="checkbox" data-opt="macro"> 맨 위에 비트코인 큰 흐름 <small>(일봉 MA20·50·200)</small></label>
+      <label><input type="checkbox" id="optPick"> '주목' 폴더 <small>(거래대금 급증·신고가처럼 많이 움직이는 코인)</small></label>
       <label><input type="checkbox" data-opt="spark"> 미니 차트 <small>(최근 흐름, 지금 차트 간격 기준)</small></label>
       <label><input type="checkbox" data-opt="turnover"> 거래대금(24시간)</label>
       <label><input type="checkbox" data-opt="kimp"> 김프 · 펀딩비 <small>(업비트는 김치 프리미엄, 바이낸스는 펀딩비)</small></label>
