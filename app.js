@@ -647,6 +647,7 @@ setInterval(() => {
   if (o !== lastOrder) renderWatch();
 }, 5000);
 function renderWatch() {
+  if (typeof G !== 'undefined' && (G.mode === 'swipe' || G.mode === 'drag')) { G.redraw = true; return; } // 밀거나 끄는 중에는 손을 뗀 뒤에 다시 그림
   const list = sortedFavs(), n = list.length;
   lastOrder = list.join();
   renderSortHead();
@@ -689,6 +690,13 @@ function renderWatch() {
       </div>
     </li>`;
   }).join('');
+  // 삭제 버튼을 열어 둔 채 목록이 새로 그려져도 열린 상태를 유지
+  if (openLi && !openLi.isConnected) {
+    const li = state.editing ? null : $('wl').querySelector(`li[data-code="${CSS.escape(openLi.dataset.code)}"]`);
+    openLi = li;
+    if (li) { setX(li, -SWIPE_W, false); li.classList.add('open'); }
+  }
+  if (G.li && !G.li.isConnected) G.li = [...$('wl').children].find(x => x.dataset.code === G.li.dataset.code) || null; // 막 누른 줄도 새 줄로 이어 줌
   renderFolders();
 }
 
@@ -781,7 +789,8 @@ function gStart(li, x, y) {
   G.li = li; G.mode = 'press'; G.sx = x; G.sy = y; G.suppress = false;
   G.base = li === openLi ? -SWIPE_W : 0;
   clearTimeout(G.timer);
-  G.timer = setTimeout(beginDrag, HOLD_MS);
+  // 화면이 바쁠 때 밀린 움직임을 먼저 처리한 뒤 길게 누르기로 판정
+  G.timer = setTimeout(() => { G.timer = setTimeout(beginDrag, 30); }, HOLD_MS - 30);
 }
 function gMove(x, y, ev) {
   if (!G.li) return;
@@ -800,19 +809,20 @@ function gMove(x, y, ev) {
 }
 function gEnd(cancelled) {
   clearTimeout(G.timer);
-  const li = G.li;
+  const li = G.li, mode = G.mode;
+  G.li = null; G.mode = null;
   if (!li) return;
-  if (G.mode === 'swipe') {
+  if (mode === 'swipe') {
     G.suppress = true;
     const m = slideOf(li).style.transform.match(/-?[\d.]+/);
     const x = m ? +m[0] : 0;
     if (!cancelled && x < -SWIPE_W / 2) { setX(li, -SWIPE_W, true); li.classList.add('open'); openLi = li; }
     else { setX(li, 0, true); li.classList.remove('open'); if (openLi === li) openLi = null; }
-  } else if (G.mode === 'drag') {
+  } else if (mode === 'drag') {
     G.suppress = true;
     dragEnd();
   }
-  G.li = null; G.mode = null;
+  if (G.redraw) { G.redraw = false; renderWatch(); }
 }
 
 // 끌기: 손가락이 이웃 줄의 가운데를 넘으면 실제로 순서를 바꾸고, 끄는 줄은 손가락을 따라감
@@ -866,13 +876,18 @@ function dragEnd() {
     if (!li || e.touches.length > 1 || e.target.closest('.ctl, .swdel')) return;
     const t = e.touches[0];
     gStart(li, t.clientX, t.clientY);
+    // 손가락 밑의 가격 칸은 시세가 올 때마다 새것으로 바뀜. 목록에서 떨어져 나간 요소의 터치는 목록까지 오지 않으므로 누른 요소에 직접 붙임
+    const el = e.target;
+    const mv = ev => gMove(ev.touches[0].clientX, ev.touches[0].clientY, ev);
+    const end = ev => {
+      if (ev.touches.length) return;
+      el.removeEventListener('touchmove', mv); el.removeEventListener('touchend', end); el.removeEventListener('touchcancel', end);
+      gEnd(ev.type === 'touchcancel');
+    };
+    el.addEventListener('touchmove', mv, { passive: false }); el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
   }, { passive: true });
-  wl.addEventListener('touchmove', e => {
-    const t = e.touches[0];
-    gMove(t.clientX, t.clientY, e);
-  }, { passive: false });
-  wl.addEventListener('touchend', () => gEnd(false));
-  wl.addEventListener('touchcancel', () => gEnd(true));
+  // 크롬이 밀기를 취소할 수 있으려면 목록에도 움직임 처리기가 있어야 함
+  wl.addEventListener('touchmove', () => {}, { passive: false });
   // 마우스
   wl.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
@@ -886,6 +901,8 @@ function dragEnd() {
   });
   wl.addEventListener('contextmenu', e => { if (e.target.closest('li[data-code]')) e.preventDefault(); });
 }
+// 새로 누르기 시작하면 '밀고 난 뒤의 클릭 무시'를 풂. 터치로 밀면 클릭이 안 생겨서 표시가 남아, 삭제 버튼 첫 누르기를 먹어 버렸음
+document.addEventListener('pointerdown', () => { G.suppress = false; }, true);
 document.addEventListener('pointerdown', e => { if (openLi && !openLi.contains(e.target)) closeSwipe(); });
 document.addEventListener('keydown', () => { G.suppress = false; });
 
@@ -4625,7 +4642,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 61';
+$('ver').textContent = '버전 62';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
