@@ -2612,6 +2612,7 @@ function mCreate(code) {
     if (M.active !== o || !range) return;
     for (const x of M.charts.values()) if (x !== o && x.cs.length) { try { x.chart.timeScale().setVisibleRange(range); } catch {} }
   });
+  chart.subscribeDblClick(() => { if ([...M.charts.values()].some(x => viewMoved(x.chart, x.cs.length))) fitMulti(); });
   chart.subscribeCrosshairMove(p => {
     if (M.active !== o) return;
     for (const x of M.charts.values()) {
@@ -3626,6 +3627,54 @@ $('pbInfo').addEventListener('click', () => { openPaper(); pf.tab = P.pos[state.
 // 관심종목의 '가상매매' 폴더(포지션·주문이 있는 종목이 자동으로 모임)
 const PAPER_FI = 5;
 
+
+// ---------- 원위치: 확대·이동·세로 늘리기를 한 번에 되돌림 ----------
+// 기본 화면: 최근 90봉, 가격 축 자동 맞춤
+function viewMoved(ch, n) {
+  const r = ch.timeScale().getVisibleLogicalRange();
+  if (!r || !n) return false;
+  const k = (r.to - r.from) / (Math.min(n, 90) + 4);
+  if (k < 0.65 || k > 1.6 || r.to < n - 1.5 || r.to > n + 25) return true;
+  return ch.panes().some(pn => { try { return pn.priceScale('right').options().autoScale === false; } catch { return false; } });
+}
+function viewReset(ch, n) {
+  ch.panes().forEach(pn => { try { pn.priceScale('right').applyOptions({ autoScale: true }); } catch {} });
+  if (n) ch.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 90), to: n + 4 });
+}
+const FIT_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const fitBtn = document.createElement('button');
+fitBtn.className = 'fitbtn'; fitBtn.hidden = true;
+fitBtn.setAttribute('aria-label', '차트 원위치');
+fitBtn.innerHTML = FIT_SVG + '<span>원위치</span>';
+$('chart').parentElement.appendChild(fitBtn);
+function fitCheck() {
+  if (!$('vChart').hidden) {
+    const on = !state.loading && viewMoved(chart, state.candles.length);
+    if (on) {
+      const { pw, ph, w } = paneBox();
+      fitBtn.style.top = Math.max(8, $('chart').offsetTop + ph - 54) + 'px';
+      fitBtn.style.right = (w - pw + 8) + 'px';
+    }
+    fitBtn.hidden = !on;
+  }
+  if (!$('vMulti').hidden) $('mFit').hidden = ![...M.charts.values()].some(o => viewMoved(o.chart, o.cs.length));
+}
+function fitChart() {
+  state.view = null;
+  viewReset(chart, state.candles.length);
+  fitBtn.hidden = true;
+}
+function fitMulti() {
+  M.active = null; // 되돌리는 동안엔 서로 따라 움직이지 않게
+  M.view = null;
+  for (const o of M.charts.values()) viewReset(o.chart, o.cs.length);
+  $('mFit').hidden = true;
+}
+fitBtn.addEventListener('click', fitChart);
+$('mFit').addEventListener('click', fitMulti);
+// 차트를 빠르게 두 번 두드려도 원위치(그리는 중이거나 작도를 고른 상태면 제외)
+chart.subscribeDblClick(() => { if (!DRAW.tool && DRAW.sel < 0 && viewMoved(chart, state.candles.length)) fitChart(); });
+setInterval(() => { if (document.visibilityState === 'visible') fitCheck(); }, 300);
 // ---------- 시작 ----------
 renderTF();
 buildIndicators();
@@ -3641,7 +3690,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 46';
+$('ver').textContent = '버전 47';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

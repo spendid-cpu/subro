@@ -449,3 +449,7 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 #vWatch:has(#mcMore:not([hidden]))>*{flex:none}
 #vWatch:has(#mcMore:not([hidden]))>.wl{overflow:visible}
 .row .bd b{display:inline;font-size:inherit;line-height:1;margin-left:2px}
+/* 확대·이동했을 때만 나오는 원위치 버튼 */
+.fitbtn{position:absolute;z-index:6;display:flex;align-items:center;gap:5px;min-height:40px;padding:0 13px 0 10px;border-radius:20px;border:1px solid var(--acc);background:rgba(16,19,24,.92);color:var(--acc);font-size:13px;font-weight:700;touch-action:manipulation}
+.fitbtn[hidden],#mFit[hidden]{display:none}
+#mFit{color:var(--acc)}
