@@ -475,3 +475,24 @@ html,body{touch-action:pan-x pan-y}
 #wl.pklist .row>.spark{grid-column:3}
 #wl.pklist .row>.px{grid-column:4}
 #wl.pklist.nospark .row>.px{grid-column:3}
+/* 업비트 유의·주의 */
+.bd.fwarn{background:#e5303c;color:#fff}
+.bd.fcau{background:rgba(255,138,61,.2);color:#ffa869}
+.flagbar{flex:none;display:flex;align-items:center;gap:8px;margin:0 16px 8px;padding:0 10px;min-height:34px;border-radius:8px;border:1px solid rgba(255,138,61,.5);background:rgba(255,138,61,.12);font-size:12px;text-align:left}
+.flagbar b{flex:none;color:#ffa869}
+.flagbar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.flagbar em{flex:none;font-style:normal;color:var(--mut)}
+.flagbar.warn{border-color:#e5303c;background:rgba(229,48,60,.16)}
+.flagbar.warn b{color:#ff7a83}
+#flagBody{list-style:none;margin:0;padding:0}
+#flagBody li{padding:10px 0;border-bottom:1px solid var(--line)}
+#flagBody b,#flagBody span{display:block}
+#flagBody b{color:#ffa869;margin-bottom:3px}
+#flagBody b.fw{color:#ff7a83}
+.mflag .bd{margin-left:5px}
+.dlg.flagdlg{height:auto;max-height:80vh;padding-bottom:14px}
+.flagdlg ul,.flagdlg .hint2{padding-left:16px!important;padding-right:16px!important}
+.mname .mflag{display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle}
+.mname .mflag:empty{display:none}
+.mname .mflag .bd{margin:0;display:inline-block}
+.mname>span>b{display:inline}

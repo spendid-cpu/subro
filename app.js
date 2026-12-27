@@ -2081,6 +2081,7 @@ function renderHeader() {
   $('name').textContent = exOf(code) === 'binance' ? labelOf(code) : nameOf(code);
   $('code').textContent = exOf(code) === 'binance' ? '바이낸스 USDT 무기한 선물' : labelOf(code) + '/KRW · 업비트';
   renderStar();
+  renderFlagBar();
 }
 function renderTF() {
   $('tf').innerHTML = tfButtons();
@@ -2183,7 +2184,7 @@ function renderList() {
     const right = t ? `<span class="${cls(t.rate)}" style="text-align:right">${fmtP(m.code, t.price)}<br><small class="${cls(t.rate)}">${pctT(t)}</small></span>` : '';
     const left = ex === 'binance'
       ? `<span>${esc(m.label)}<br><small>${esc(m.name)}</small></span>`
-      : `<span>${esc(m.name)}<br><small>${esc(m.label)}/KRW</small></span>`;
+      : `<span>${esc(m.name)}<br><small>${esc(m.label)}/KRW</small> ${flagBadge(m.code)}</span>`;
     return `<li>
       <button class="open" data-code="${esc(m.code)}">${left}${right}</button>
       <button class="star" data-star="${esc(m.code)}" aria-pressed="${on}" aria-label="${esc(m.label)} ${on ? '폴더에서 빼기' : '폴더에 추가'}">
@@ -2360,7 +2361,7 @@ function sparkCell(code) {
 // 신호 뱃지(봉이 닫힌 것만 봄): My Cloud SR 최근 신호, RSI 과매수·과매도, 거래량 급증
 const sigCache = new Map(); // code → { key, html }
 function badgeHtml(code) {
-  return pickBadge(code) + paperBadge(code) + sigBadge(code);
+  return flagBadge(code) + pickBadge(code) + paperBadge(code) + sigBadge(code);
 }
 function sigBadge(code) {
   if (!rowOpt('badge')) return '';
@@ -2566,6 +2567,67 @@ function macroOpen(open) {
 $('mcBtn').addEventListener('click', () => macroOpen($('mcMore').hidden));
 setInterval(() => { if (!$('vWatch').hidden && document.visibilityState === 'visible') { loadMacro(); loadMacroX(); renderMacro(); } }, 60000);
 
+// ---------- 업비트 유의·주의 표시 ----------
+// 유의 = 거래 유의 종목(거래 지원이 끝날 수 있음), 주의 = 시장 경보 5가지. 신호 뱃지 설정과 상관없이 항상 보임
+var FLAG = { map: {}, at: 0, busy: false };
+const FLAG_KO = {
+  PRICE_FLUCTUATIONS: ['급등락', '가격 급등락', '가격이 짧은 시간에 크게 오르내렸어요.'],
+  TRADING_VOLUME_SOARING: ['거래량', '거래량 급등', '거래량이 평소보다 크게 늘었어요.'],
+  DEPOSIT_AMOUNT_SOARING: ['입금', '입금량 급등', '업비트로 들어온 코인 양이 크게 늘었어요. 팔려는 물량일 수 있어요.'],
+  GLOBAL_PRICE_DIFFERENCES: ['가격차', '가격 차이', '해외 거래소와 업비트의 가격 차이가 커요.'],
+  CONCENTRATION_OF_SMALL_ACCOUNTS: ['소수계정', '소수 계정 거래 집중', '적은 수의 계정이 거래 대부분을 차지해요.'],
+};
+try { const f = JSON.parse(store.get('flags', 'null')); if (f && f.map && Date.now() - f.at < 86400e3) FLAG.map = f.map; } catch {}
+async function loadFlags() {
+  if (FLAG.busy || !navigator.onLine || Date.now() - FLAG.at < 600000) return;
+  FLAG.busy = true;
+  try {
+    // 중계 서버가 이 목록을 1시간 저장해 두므로, 10분마다 바뀌는 값을 붙여 새로 받음
+    const rows = await upbitFetch('/market/all?is_details=true&t=' + Math.floor(Date.now() / 600000));
+    const map = {};
+    for (const r of rows) {
+      if (!r.market.startsWith('KRW-') || !r.market_event) continue;
+      const c = Object.entries(r.market_event.caution || {}).filter(x => x[1]).map(x => x[0]);
+      if (r.market_event.warning || c.length) map[r.market] = { w: !!r.market_event.warning, c };
+    }
+    FLAG.map = map; FLAG.at = Date.now();
+    store.set('flags', JSON.stringify({ at: FLAG.at, map }));
+    renderFlags();
+  } catch { FLAG.at = Date.now() - 540000; } // 1분 뒤 다시
+  FLAG.busy = false;
+}
+const flagShort = k => (FLAG_KO[k] ? FLAG_KO[k][0] : '기타');
+function flagBadge(code) {
+  const f = FLAG && FLAG.map[code];
+  if (!f) return '';
+  return (f.w ? '<i class="bd fwarn">유의</i>' : '') + (f.c.length ? `<i class="bd fcau">주의 ${f.c.map(flagShort).join('·')}</i>` : '');
+}
+function renderFlags() {
+  renderFlagBar();
+  if (!state.editing && !$('wl').querySelector('.dragging')) $('wl').querySelectorAll('li').forEach(li => { const b = li.querySelector('.bdg'); if (b) b.innerHTML = badgeHtml(li.dataset.code); });
+  for (const [code, o] of M.charts) { const s = o.el.querySelector('.mflag'); if (s) s.innerHTML = flagBadge(code); }
+  if ($('list').offsetParent) renderList();
+}
+// 차트 위 얇은 줄(해당 종목일 때만)
+function renderFlagBar() {
+  const f = FLAG && FLAG.map[state.market], el = $('flagBar');
+  el.hidden = !f;
+  if (!f) return;
+  el.classList.toggle('warn', f.w);
+  el.innerHTML = `<b>${f.w ? '유의 종목' : '주의'}</b><span>${f.c.map(k => (FLAG_KO[k] ? FLAG_KO[k][1] : '기타')).join(' · ') || '업비트가 거래 유의 종목으로 지정했어요'}</span><em>자세히</em>`;
+}
+$('flagBar').addEventListener('click', () => {
+  const f = FLAG.map[state.market];
+  if (!f) return;
+  $('flagTitle').textContent = `${nameOf(state.market)} · 업비트 경보`;
+  $('flagBody').innerHTML = (f.w ? '<li><b class="fw">거래 유의 종목</b><span>업비트가 투자에 주의가 필요하다고 지정했어요. 문제가 풀리지 않으면 거래 지원이 끝날(상장 폐지) 수 있어요. 이유와 일정은 업비트 공지를 꼭 확인하세요.</span></li>' : '')
+    + f.c.map(k => { const x = FLAG_KO[k] || ['', '기타 주의', '업비트 앱에서 내용을 확인하세요.']; return `<li><b>주의 · ${x[1]}</b><span>${x[2]}</span></li>`; }).join('');
+  $('flagDlg').showModal();
+});
+$('flagDlg').addEventListener('click', e => { if (e.target === $('flagDlg') || e.target.closest('[data-flagclose]')) $('flagDlg').close(); });
+setTimeout(loadFlags, 1200);
+setInterval(() => { if (document.visibilityState === 'visible') loadFlags(); }, 60000);
+
 // ---------- '주목' 폴더: 업비트에서 지금 눈에 띄게 움직이는 코인을 조건으로 자동으로 모음 ----------
 // 추천이 아님: 2026년 1~12월 업비트 일봉으로 재 보니 이 조건에 맞은 코인은 7일 뒤 성적이 같은 날 평균보다 나빴음
 var PK = { items: [], why: {}, at: 0, busy: false, note: '' };
@@ -2612,10 +2674,11 @@ async function loadPicks(force) {
   if (!PK.items.length) { PK.note = '눈에 띄는 코인을 찾는 중이에요…'; pkRender(); }
   try {
     await loadMarkets('upbit');
+    await loadFlags(); // 유의 종목은 뺌
     const all = await upbitSnapshot(Object.values(state.markets).filter(m => m.ex === 'upbit' && m.code.startsWith('KRW-')).map(m => m.code));
     if (!all.length) throw new Error('no tickers');
     const by = Object.fromEntries(all.map(t => [t.code, t]));
-    const cand = all.filter(t => !PK_STABLE.test(t.code) && t.code !== 'KRW-BTC' && t.turnover >= PK_MIN).sort((a, b) => b.turnover - a.turnover).slice(0, PK_SCAN);
+    const cand = all.filter(t => !PK_STABLE.test(t.code) && !(FLAG.map[t.code] && FLAG.map[t.code].w) && t.code !== 'KRW-BTC' && t.turnover >= PK_MIN).sort((a, b) => b.turnover - a.turnover).slice(0, PK_SCAN);
     let btc7 = null;
     if (by['KRW-BTC']) { const b = await pkBars('KRW-BTC'); if (b.length > 7) btc7 = by['KRW-BTC'].price / b[b.length - 7][0] - 1; }
     const got = [];
@@ -2667,7 +2730,7 @@ function mCard(code) {
   el.dataset.code = code;
   el.innerHTML = `
     <div class="mhead">
-      <button class="mname" data-mopen="${esc(code)}">${avatar(code)}<span><b>${esc(exOf(code) === 'binance' ? labelOf(code) : nameOf(code))}</b>${exBadge(code)}<small>${esc(exOf(code) === 'binance' ? '바이낸스 선물' : labelOf(code) + '/KRW')}</small></span></button>
+      <button class="mname" data-mopen="${esc(code)}">${avatar(code)}<span><b>${esc(exOf(code) === 'binance' ? labelOf(code) : nameOf(code))}</b>${exBadge(code)}<span class="mflag">${flagBadge(code)}</span><small>${esc(exOf(code) === 'binance' ? '바이낸스 선물' : labelOf(code) + '/KRW')}</small></span></button>
       <span class="mpx"><b>-</b><small>&nbsp;</small></span>
       <button class="mdel ghost icon" data-mdel="${esc(code)}" aria-label="${esc(labelOf(code))} 차트 빼기">✕</button>
     </div>
@@ -3798,7 +3861,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 49';
+$('ver').textContent = '버전 50';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

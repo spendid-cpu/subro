@@ -39,7 +39,7 @@
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
     </button>
   </div>
-  <p id="pickNote" class="picknote" hidden>업비트에서 지금 눈에 띄게 움직이는 코인이에요. <b>사라는 뜻이 아니에요.</b> 지난 1년 기록에서는 이런 코인이 7일 뒤 평균보다 덜 올랐어요.</p>
+  <p id="pickNote" class="picknote" hidden>업비트에서 지금 눈에 띄게 움직이는 코인이에요. <b>사라는 뜻이 아니에요.</b> 유의 종목은 뺐어요. 지난 1년 기록에서는 이런 코인이 7일 뒤 평균보다 덜 올랐어요.</p>
   <div class="wlhead" id="wlhead"><span class="c-name">종목</span><span class="c-spark">흐름</span><span class="c-px">현재가 · 전일 대비<small>거래대금 · 김프/펀딩</small></span></div>
   <p id="gestureTip" class="tip" hidden>
     <span>길게 눌러 끌면 순서가 바뀌고, 왼쪽으로 밀면 삭제할 수 있어요.</span>
@@ -78,6 +78,7 @@
     </div>
   </header>
 
+  <button id="flagBar" class="flagbar" aria-haspopup="dialog" hidden></button>
   <section class="stats" aria-label="24시간 요약">
     <div><span>고가</span><b id="hi">-</b></div>
     <div><span>저가</span><b id="lo">-</b></div>
@@ -135,6 +136,11 @@
   <p class="mhint">휠: 위아래 스크롤 · Ctrl+휠(맥은 ⌘+휠): 확대·축소 · 좌우로 끌면 모든 차트가 함께 움직여요</p>
 </section>
 
+<dialog id="flagDlg" class="dlg flagdlg" aria-labelledby="flagTitle">
+  <div class="dlghead"><b id="flagTitle"></b><button class="close" data-flagclose="1">닫기</button></div>
+  <ul id="flagBody"></ul>
+  <p class="hint2">업비트가 알려 주는 표시를 그대로 옮겼어요. 몇 분 늦을 수 있어요.</p>
+</dialog>
 <div id="status" class="status" aria-live="polite" aria-label="실시간 연결 상태"></div>
 <nav class="tabs" aria-label="화면">
   <a href="#watch" id="tabWatch">
