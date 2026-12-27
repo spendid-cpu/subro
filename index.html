@@ -84,7 +84,7 @@
     </div>
   </header>
 
-  <button id="flagBar" class="flagbar" aria-haspopup="dialog" hidden></button>
+  <div class="frow2"><button id="flagBar" class="flagbar" aria-haspopup="dialog" hidden></button><button id="trkBtn" class="trkbtn">추적 시작</button></div>
   <section class="stats" aria-label="24시간 요약">
     <div><span>고가</span><b id="hi">-</b></div>
     <div><span>저가</span><b id="lo">-</b></div>
@@ -149,7 +149,12 @@
 <dialog id="flagDlg" class="dlg flagdlg" aria-labelledby="flagTitle">
   <div class="dlghead"><b id="flagTitle"></b><button class="close" data-flagclose="1">닫기</button></div>
   <ul id="flagBody"></ul>
+  <div id="tagBody"></div>
   <div id="supBody"></div>
+</dialog>
+<dialog id="trkDlg" class="dlg flagdlg" aria-labelledby="trkTitle">
+  <div class="dlghead"><b id="trkTitle"></b><button class="close" data-trkclose="1">닫기</button></div>
+  <div id="trkBody"></div>
 </dialog>
 <div id="status" class="status" aria-live="polite" aria-label="실시간 연결 상태"></div>
 <nav class="tabs" aria-label="화면">

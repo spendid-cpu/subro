@@ -595,7 +595,7 @@ function nameCell(code) {
     ? esc(labelOf(code))
     : `${esc(labelOf(code))}<span class="flat q"> /KRW</span>`;
   const sub = exOf(code) === 'binance' ? `${esc(nameOf(code))} · 바이낸스` : esc(nameOf(code));
-  return `<span class="nm"><b>${main}${exBadge(code)}</b><small>${sub}</small><span class="bdg">${badgeHtml(code)}</span></span>`;
+  return `<span class="nm"><b>${main}${exBadge(code)}</b><small>${sub}${tagsOf(code).length ? ` <i class="tagx">${tagText(code, 2)}</i>` : ''}</small><span class="bdg">${badgeHtml(code)}</span></span>`;
 }
 
 // 관심종목 정렬(헤더를 눌러 바꿈): '' 내가 정한 순서 · rate- 많이 오른 순 · rate+ 많이 내린 순 · turn- 거래대금 순 · name 이름 순
@@ -1357,7 +1357,6 @@ function setMarks(data) {
   m.push(...paperMarks());
   m.sort((x, y) => x.time - y.time);
   markersApi.setMarkers(m);
-  state.markN = state.candles.length;
 }
 const volBar = c => ({ time: c.time, value: c.volume, color: c.close >= c.open ? 'rgba(240,69,79,.45)' : 'rgba(61,127,255,.45)' });
 
@@ -1478,10 +1477,12 @@ function openOnly(arr) {
   return arr.map((v, i) => (i >= s ? v : null));
 }
 function drawAll() {
+  state.drawnN = state.candles.length;
   candleS.setData(state.candles);
   if (volS) volS.setData(state.candles.map(volBar));
   const data = indData();
   for (const x of indSeries) {
+    if (!data[x.id]) continue;
     let arr = data[x.id][x.key];
     if (x.id === 'csr' && (x.key === 'stp' || x.key === 'tgt')) arr = openOnly(arr);
     const pts = [];
@@ -1495,22 +1496,43 @@ function drawAll() {
   zoneTags(data);
   drawTrd();
 }
+// 체결은 1초에 수십 번도 들어오므로 화면은 묶어서 그림: 보통 0.12초, 지표를 많이 켜 계산이 오래 걸리면 그만큼 드물게(최대 1초)
+let liveT = null, liveAt = 0, liveCost = 0;
 function updateLast(c) {
+  const n = state.candles.length;
+  if (n !== state.drawnN) {
+    // 새 봉: 닫힌 봉의 마지막 값까지 정확히 남도록 전부 다시 그림
+    clearTimeout(liveT); liveT = null;
+    try { if (n > 1 && state.drawnN) candleS.update(state.candles[n - 2]); candleS.update(c); } catch {}
+    drawAll();
+    liveAt = performance.now();
+    return;
+  }
+  if (liveT) return;
+  liveT = setTimeout(liveDraw, Math.max(0, liveAt + Math.min(1000, Math.max(120, liveCost * 3)) - performance.now()));
+}
+function liveDraw() {
+  liveT = null;
+  const i = state.candles.length - 1, c = state.candles[i];
+  if (!c || state.drawnN !== i + 1) return; // 그 사이 종목·간격이 바뀜
+  const t0 = performance.now();
   candleS.update(c);
   if (volS) volS.update(volBar(c));
   const data = indData();
-  const i = state.candles.length - 1;
   for (const x of indSeries) {
+    if (!data[x.id]) continue;
     // 후행스팬은 뒤로 밀려 있어 마지막 봉이 아니라 그 자리(이동 봉 수만큼 앞)를 고침
     if (x.id === 'ichi' && x.key === 'lag') { const j = i - (pv('ichi', 'd') - 1); if (j >= 0) x.series.update(point(state.candles[j], c.close, x.kind)); continue; }
     const v = data[x.id][x.key][i];
     if (v != null) x.series.update(point(c, v, x.kind));
     else if (x.breaks) { const prev = data[x.id][x.key].slice(0, i).reverse().find(y => y != null); if (prev != null) x.series.update({ time: c.time, value: prev, color: 'transparent' }); }
   }
-  // 새 봉이 생기면 직전 봉이 닫힌 것이라 신호를 다시 계산(지지·저항·손절선도 과거 값이 바뀔 수 있어 전부 다시 그림)
-  if (data.csr && state.candles.length !== state.markN) { drawAll(); return; }
   state.lastInd = data;
+  legend();
   zoneTags(data);
+  liveAt = performance.now();
+  const calc = liveCost = liveAt - t0;
+  requestAnimationFrame(ts => { liveCost = calc + Math.max(0, performance.now() - ts); }); // 화면에 그리는 시간까지 더함
 }
 function setPriceFormat(p) {
   const d = pdec(state.market, p);
@@ -1938,7 +1960,6 @@ function onUpbitTrade(m) {
     state.candles.push(c);
   }
   updateLast(c);
-  legend();
 }
 // 바이낸스: 거래소가 계산해 보내는 진행 중인 봉을 그대로 반영
 function onBinanceKline(s, k) {
@@ -1949,7 +1970,6 @@ function onBinanceKline(s, k) {
   if (c.time === last.time) state.candles[state.candles.length - 1] = c;
   else state.candles.push(c);
   updateLast(c);
-  legend();
 }
 
 // ---------- 시세 ----------
@@ -1996,6 +2016,7 @@ function applyTicker(t) {
   $('hi').textContent = fmtP(code, t.high);
   $('lo').textContent = fmtP(code, t.low);
   $('vol').textContent = fmtTurnover(code, t.turnover);
+  trackView();
 }
 // 바이낸스만 REST로 받음. 업비트는 실시간 연결이 처음에 보내 주는 현재 시세(스냅샷)를 씀
 async function loadTickers(codes) {
@@ -2367,7 +2388,7 @@ function renderList() {
   $('hint').textContent = M.picking ? '이름을 누르면 여러 차트 화면 맨 아래에 차트가 추가돼요.' : `별을 누르면 '${starFolder().name}' 폴더에 추가·삭제돼요. 이름을 누르면 차트가 열려요.`;
   const rows = Object.values(state.markets)
     .filter(m => m.ex === ex)
-    .filter(m => !q || m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q) || m.en.toLowerCase().includes(q))
+    .filter(m => !q || m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q) || m.en.toLowerCase().includes(q) || tagsOf(m.code).some(k => TAG_INFO[k][0].toLowerCase().split('·').includes(q)))
     // 심볼이 정확히 같은 것 → 이름·심볼이 검색어로 시작하는 것 → 거래대금 순
     .map(m => [m, !q ? 2 : (m.label.toLowerCase() === q || m.name.toLowerCase() === q) ? 0 : (m.label.toLowerCase().startsWith(q) || m.name.toLowerCase().startsWith(q) || m.en.toLowerCase().startsWith(q)) ? 1 : 2])
     .sort((a, b) => a[1] - b[1] || (state.tickers[b[0].code]?.turnover || 0) - (state.tickers[a[0].code]?.turnover || 0))
@@ -2379,7 +2400,7 @@ function renderList() {
     const right = t ? `<span class="${cls(t.rate)}" style="text-align:right">${fmtP(m.code, t.price)}<br><small class="${cls(t.rate)}">${pctT(t)}</small></span>` : '';
     const left = ex === 'binance'
       ? `<span>${esc(m.label)}<br><small>${esc(m.name)}</small></span>`
-      : `<span>${esc(m.name)}<br><small>${esc(m.label)}/KRW</small> ${flagBadge(m.code)}</span>`;
+      : `<span>${esc(m.name)}<br><small>${esc(m.label)}/KRW</small> <i class="tagx">${tagText(m.code, 2)}</i> ${flagBadge(m.code)}</span>`;
     return `<li>
       <button class="open" data-code="${esc(m.code)}">${left}${right}</button>
       <button class="star" data-star="${esc(m.code)}" aria-pressed="${on}" aria-label="${esc(m.label)} ${on ? '폴더에서 빼기' : '폴더에 추가'}">
@@ -2556,7 +2577,7 @@ function sparkCell(code) {
 // 신호 뱃지(봉이 닫힌 것만 봄): My Cloud SR 최근 신호, RSI 과매수·과매도, 거래량 급증
 const sigCache = new Map(); // code → { key, html }
 function badgeHtml(code) {
-  return flagBadge(code) + pickBadge(code) + paperBadge(code) + sigBadge(code);
+  return trackBadge(code) + flagBadge(code) + pickBadge(code) + paperBadge(code) + sigBadge(code);
 }
 function sigBadge(code) {
   if (!rowOpt('badge')) return '';
@@ -2809,19 +2830,22 @@ function renderFlagBar() {
   const head = f ? (f.w ? '유의 종목' : '주의') : '', out = [];
   if (f && f.c.length) out.push(f.c.map(k => (FLAG_KO[k] ? FLAG_KO[k][1] : '기타')).join(' · '));
   if (u) out.push(`락업 ${ddayTxt(dday(u.d))}${u.p ? ` (${u.p}%)` : ''}`);
-  if (s) out.push(`유통 ${pct0(s[0] / s[1])}${s[0] / s[1] < 0.9995 ? ` · 남은 물량 ${pct0(1 - s[0] / s[1])}` : ''}`);
+  if (s) out.push(`유통 ${pct0(s[0] / s[1])}${!tagsOf(code).length && s[0] / s[1] < 0.9995 ? ` · 묶인 물량 ${pct0(1 - s[0] / s[1])}` : ''}`);
   if (!out.length && !f) out.push('락업 일정 적기');
+  trackView();
+  const tags = tagText(code, f ? 1 : 2);
   el.hidden = false;
   el.className = 'flagbar' + (f ? (f.w ? ' warn' : ' cau') : '');
-  const h = `${head ? `<b>${head}</b>` : ''}<span>${out.join(' · ')}</span><em>자세히</em>`;
+  const h = `${head ? `<b>${head}</b>` : ''}${tags ? `<i class="tagx">${tags}</i>` : ''}<span>${out.join(' · ')}</span><em>자세히</em>`;
   if (el.innerHTML !== h) el.innerHTML = h;
 }
 $('flagBar').addEventListener('click', () => {
   const code = state.market, f = FLAG.map[code];
-  $('flagTitle').textContent = `${exOf(code) === 'binance' ? labelOf(code) : nameOf(code)} · 위험 정보`;
+  $('flagTitle').textContent = `${exOf(code) === 'binance' ? labelOf(code) : nameOf(code)} · 속성과 위험 정보`;
   $('flagBody').hidden = !f;
   $('flagBody').innerHTML = !f ? '' : (f.w ? '<li><b class="fw">업비트 거래 유의 종목</b><span>업비트가 투자에 주의가 필요하다고 지정했어요. 문제가 풀리지 않으면 거래 지원이 끝날(상장 폐지) 수 있어요. 이유와 일정은 업비트 공지를 꼭 확인하세요.</span></li>' : '')
     + f.c.map(k => { const x = FLAG_KO[k] || ['', '기타 주의', '업비트 앱에서 내용을 확인하세요.']; return `<li><b>업비트 주의 · ${x[1]}</b><span>${x[2]}</span></li>`; }).join('');
+  $('tagBody').innerHTML = tagsHtml(code);
   $('supBody').innerHTML = supplyHtml(code);
   $('flagDlg').showModal();
 });
@@ -2891,8 +2915,10 @@ const SUP_MINE = ['BTC', 'BCH', 'BSV', 'XEC', 'ETC', 'TAO'], SUP_BURN = ['PONS',
 function supGap(code, s) {
   const g = s[2] ? 1 - s[1] / s[2] : 0, b = supBase(code);
   if (g < 0.005) return '';
-  const k = SUP_BURN.includes(b) ? '소각된 물량' : SUP_MINE.includes(b) ? '앞으로 채굴될 물량' : '소각됐거나 아직 안 만든 물량';
-  return `<dt>${k}</dt><dd>${fmtQty(s[2] - s[1])} · 최대 발행량의 ${pct0(g)}</dd>`;
+  const q = fmtQty(s[2] - s[1]);
+  return SUP_BURN.includes(b) ? `최대 발행량 가운데 ${q}(${pct0(g)})는 소각돼 없어졌어요.`
+    : SUP_MINE.includes(b) ? `앞으로 ${q}가 채굴로 조금씩 새로 나와요(최대 발행량의 ${pct0(g)}). 묶여 있는 게 아니라 아직 만들어지지 않은 코인이에요.`
+    : `최대 발행량까지 ${q}(${pct0(g)})가 비어 있어요. 소각됐거나 아직 만들지 않은 물량인데, 받는 자료로는 둘을 구분할 수 없어요.`;
 }
 const pct0 = v => (v * 100 >= 99.95 ? '100' : v * 100 < 10 ? (v * 100).toFixed(1) : Math.round(v * 100)) + '%';
 function supplyBadge(code) {
@@ -2908,14 +2934,13 @@ function supplyHtml(code) {
   let h = '';
   if (s) {
     const r = s[0] / s[1], left = s[1] - s[0];
-    h += `<h3>오버행 <small>아직 안 풀린 물량</small></h3>
+    h += `<h3>유통량 <small>지금까지 만들어진 ${fmtQty(s[1])} 기준</small></h3>
       <div class="supbar"><i style="width:${(r * 100).toFixed(1)}%"></i></div>
-      <dl><dt>시장에 풀린 물량</dt><dd>${fmtQty(s[0])} · ${pct0(r)}</dd><dt>아직 안 풀린 물량</dt><dd>${left / s[1] < 0.0005 ? '거의 없음' : `${fmtQty(left)} · ${pct0(1 - r)}`}</dd>
+      <dl><dt>시장에 풀린 물량</dt><dd>${fmtQty(s[0])} · ${pct0(r)}</dd><dt>묶여 있는 물량</dt><dd>${left / s[1] < 0.0005 ? '없음' : `${fmtQty(left)} · ${pct0(1 - r)}`}</dd>
       ${left / s[1] >= 0.0005 && t && t.price ? `<dt>지금 가격으로</dt><dd>${fmtTurnover(code, left * t.price * (exOf(code) === 'binance' && /^1000/.test(baseOf(code)) ? 1 / +baseOf(code).match(/^1000+/)[0] : 1))}</dd>` : ''}
-      ${supGap(code, s)}
       ${g ? `<dt>최근 ${g.days}일 유통량</dt><dd>${g.r > 0.0005 ? '+' + (g.r * 100).toFixed(2) + '% 늘어남' : g.r < -0.0005 ? (g.r * 100).toFixed(2) + '% 줄어듦' : '변화 없음'}</dd>` : ''}</dl>
-      <p class="hint3">안 풀린 물량에는 팀·투자자 락업뿐 아니라 채굴·보상처럼 천천히 나오는 물량도 들어 있어요. 언제 풀리는지는 이 숫자로 알 수 없어요. 소각된 물량은 빼고 계산해요.</p>`;
-  } else h += `<h3>오버행</h3><p class="hint3">${SUP.t[supBase(code)] ? '이 코인은 믿을 만한 유통량 값이 없어요.' : '유통량을 받는 중이에요. 1~2분 뒤 다시 열어 주세요.'}</p>`;
+      <p class="hint3">${left / s[1] < 0.0005 ? '지금 있는 코인은 모두 시장에 나와 있어서, 락업이 풀려 쏟아질 물량은 없어요.' : '묶여 있는 물량에는 팀·투자자 락업, 재단 보유분, 앞으로 줄 보상이 섞여 있어요. 언제 풀리는지는 이 숫자로 알 수 없어요.'}${supGap(code, s) ? '<br>' + supGap(code, s) : ''}</p>`;
+  } else h += `<h3>유통량</h3><p class="hint3">${SUP.t[supBase(code)] ? '이 코인은 믿을 만한 유통량 값이 없어요.' : '유통량을 받는 중이에요. 1~2분 뒤 다시 열어 주세요.'}</p>`;
   const list = (UNL[supBase(code)] || []).slice().sort((a, b) => a.d.localeCompare(b.d));
   h += `<h3>락업 해제 일정 <small>직접 적기</small></h3>
     ${list.length ? `<ul class="unl">${list.map(x => `<li><b>${esc(x.d)}</b><span>${x.p ? '전체의 ' + x.p + '%' : ''}</span><em class="${dday(x.d) >= 0 && dday(x.d) <= 7 ? 'soon' : ''}">${ddayTxt(dday(x.d))}</em><button data-unldel="${esc(x.d)}" class="ghost" aria-label="${esc(x.d)} 일정 지우기">✕</button></li>`).join('')}</ul>` : ''}
@@ -3246,6 +3271,130 @@ $('favDlg').addEventListener('click', async e => {
   if (k >= 0) it.splice(k, 1); else { it.push(favCodes[0]); store.set('favTo', String(i)); loadTickers(favCodes); }
   favSaved(); favList();
 });
+// ---------- 코인 속성: CoinGecko 분류를 앱에 담아 둠(2026-12-27 기준, 업비트 원화 종목) ----------
+// 앞에 있는 속성일수록 먼저 보여 줌
+var TAG_INFO = {
+  STB: ['스테이블', '1달러 같은 정해진 가격에 맞추는 코인'], MEME: ['밈', '재미와 화제성으로 움직이는 코인'],
+  L1: ['L1', '레이어1. 자기 블록체인을 직접 돌리는 코인'], L2: ['L2', '레이어2. 이더리움 같은 체인 위에서 더 빠르고 싸게 처리'],
+  AI: ['AI', '인공지능 관련'], QR: ['양자내성', '양자컴퓨터 공격에 대비한 기술을 쓰거나 준비하는 코인'],
+  ORC: ['오라클', '바깥 데이터(시세 등)를 블록체인에 넣어 주는 서비스'], DEX: ['디파이·DEX', '디파이 가운데 탈중앙 거래소'],
+  DEFI: ['디파이', '은행 없이 예치·대출·교환을 하는 금융 서비스'], RWA: ['RWA', '국채·금 같은 실물 자산을 토큰으로 만든 것'],
+  DEP: ['DePIN', '컴퓨터·통신망 같은 실제 장비를 나눠 쓰는 네트워크'], GAME: ['게임', '게임·메타버스 관련'],
+  CEX: ['거래소', '중앙화 거래소가 만든 코인'], STO: ['저장소', '파일을 여러 컴퓨터에 나눠 저장'], LST: ['유동화 스테이킹', '맡긴 코인을 증표로 바꿔 계속 쓰게 하는 서비스'],
+  ZK: ['영지식', '내용을 드러내지 않고 맞다는 것만 증명하는 기술'], BRG: ['체인 연결', '서로 다른 블록체인을 이어 줌'],
+  LNC: ['런치패드', '새 토큰을 만들고 파는 플랫폼'], NFT: ['NFT', 'NFT 작품·거래소'], IDN: ['신원·이름', '디지털 신분증이나 지갑 주소 이름'], SOC: ['소셜', 'SNS·커뮤니티 서비스'],
+  PRV: ['보안·프라이버시', '정보 보호와 보안 관련'], SVC: ['생활 서비스', '광고·의료·포인트·콘텐츠·연구 같은 서비스에서 쓰는 코인'], INF: ['인프라', '블록체인 기반 서비스·도구'],
+};
+var TAG_MAP = {};
+for (const [k, v] of Object.entries({
+  STB: 'USDT USDC USDS USDE RLUSD USDG PYUSD USD1 EURC JPYC',
+  MEME: 'DOGE SHIB PEPE TRUMP SPX PENGU WIF CASHCAT NOT TOSHI BIRB MEW MOODENG ANIME AHT',
+  L1: 'BTC ETH BNB XRP SOL TRX HYPE ADA XLM BCH CC NEAR AVAX SUI TAO HBAR CRO ALGO ICP ETC INJ FIL VET APT MON TIA STABLE XTZ SEI KITE KAIA XPL IOTA THETA A XEC PROS EGLD CHZ PLUME RITUAL MINA CTC VTHO ZETA 0G POLYX KAVA ELF IRYS BERA SOMI ARK ONG NXPC DATA MOVE VANA G HIVE WAXP HP ATOM DOT NEO IOST QTUM CFX BSV ONT STRAX STEEM',
+  L2: 'ARB MNT POL STRK DRV STX OP SOON PROM ZK CKB IMX LINEA MEGA AZTEC ASTR ALT CELO OPEN SNT MTL ZORA TAIKO CYBER PUFFER KAT ORDER BLEND SONIC LSK B3',
+  AI: 'NEAR TAO VVV PIEVERSE ICP RENDER VIRTUAL SENT KITE GRT THETA AKT TRAC AWE EGLD GLM ATH WAL TFUEL ARKM LPT ZETA OPG 0G HOLO IO ELSA KAITO OPEN IOTX SAHARA DATA NIL VANA CARV IQ FLOCK POD LA MIRA DOS AXIS DKA CYBER PRL CP NEWT IN',
+  QR: 'NEAR TAO ALGO INJ STRK ZAMA CKB',
+  ORC: 'LINK PYTH RED API3 DIA ON ZKP',
+  DEX: 'HYPE UNI PUMP JUP LIT RAY AERO CRV PENDLE FF 1INCH COW ORCA ZRX MMT O DEEP KNC WET',
+  DEFI: 'LINK ENA AAVE JST MORPHO SKY ONDO INJ DRV ETHFI PYTH SUN SEI CAP IOTA KMNO COMP FLUID JTO AWE SYRUP RSR NMR SPK CHIP T BARD HOME CT ORBS BABY BERA API3 AVNT SANC ZBT DIA PUNDIX BSB AUCTION GRVT KERNEL SLX F KAT ORDER LAYER EUL QUID WLFI CLEAR',
+  RWA: 'LINK XLM XAUT ALGO ONDO INJ CARDS TRAC SYRUP PLUME RSR RED CTC POLYX CFG RE DIA KERNEL',
+  DEP: 'TAO RENDER BTT FIL GRT GEOD IOTA THETA AKT TRAC GLM ATH TFUEL LPT IO ANKR SC IOTX POWR MVL POD POKT',
+  GAME: 'BEAM GEOD AXS MANA SAND SUPER IMX NOT NXPC MOCA BORA MPLX BIGTIME YGG CARV WAXP HUNT GMT SONIC B3 MOC AGLD',
+  CEX: 'BNB CRO ARKM',
+  STO: 'BTT FIL WAL SC',
+  LST: 'PENDLE JTO BABY ANKR SANC BFC PUFFER HAEDAL',
+  ZK: 'POL STRK ZK IMX MINA LINEA SIGN MOVE PROVE ZBT G BREV TAIKO LA ON ZKP',
+  BRG: 'TRAC CKB W AXL HYPER ZRO QUID',
+  LNC: 'PONS',
+  NFT: 'DOOD ME',
+  IDN: 'WLD CVC ENS ID',
+  SOC: 'MASK STEEM',
+  PRV: 'ARX NCT',
+  SVC: 'BAT MED MLK MBL CBK BIO',
+  INF: '2Z SKR ESP GAS SAFE ARDR TRUST QKC FOLD ENSO WCT BMT GTC ERA',
+})) for (const b of v.split(' ')) if (TAG_INFO[k]) (TAG_MAP[b] = TAG_MAP[b] || []).push(k);
+var tagsOf = code => TAG_MAP[supBase(code)] || [];
+var tagText = (code, n) => tagsOf(code).slice(0, n).map(k => TAG_INFO[k][0]).join(' · ');
+function tagsHtml(code) {
+  const t = tagsOf(code);
+  return `<h3>속성 <small>CoinGecko 분류 참고</small></h3>` + (t.length ? `<ul class="tagl">${t.map(k => `<li><b>${TAG_INFO[k][0]}</b><span>${TAG_INFO[k][1]}</span></li>`).join('')}</ul>` : '<p class="hint3">분류 자료가 없어요. 새로 상장된 코인은 다음 업데이트 때 채워져요.</p>');
+}
+// ---------- 추적: 누른 순간의 가격을 적어 두고 그 뒤 얼마나 변했는지 보여 줌(이 기기에만 저장) ----------
+var TRK = {}; // 코드 → { p: 시작 가격, t: 시작 시각(ms), b: 그때 비트코인 원화 가격 }
+try { const o = JSON.parse(store.get('track', '{}')); if (o && typeof o === 'object' && !Array.isArray(o)) for (const [k, v] of Object.entries(o)) if (CODE_RE.test(k) && v && v.p > 0 && v.t > 0) TRK[k] = { p: +v.p, t: +v.t, b: v.b > 0 ? +v.b : 0 }; } catch {}
+var trkLine = null, trkKey = '';
+var trkSave = () => store.set('track', JSON.stringify(TRK));
+var trkPct = r => (r >= 0 ? '+' : '') + (r * 100).toFixed(2) + '%';
+function trkRate(code) { const x = TRK[code], t = state.tickers[code]; return x && t && t.price > 0 ? t.price / x.p - 1 : null; }
+function trkAge(ms) {
+  const m = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+  return m < 1 ? '방금' : m < 60 ? `${m}분` : m < 1440 ? `${Math.floor(m / 60)}시간` : `${Math.floor(m / 1440)}일`;
+}
+const trkWhen = ms => new Date(ms).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+// 목록 줄 뱃지
+function trackBadge(code) {
+  const r = trkRate(code);
+  return r == null ? '' : `<i class="bd trk ${cls(r)}">추적 ${trkPct(r)}</i>`;
+}
+function trkStart(codes) {
+  const b = state.tickers['KRW-BTC']?.price || 0, ok = codes.filter(c => state.tickers[c]?.price > 0);
+  for (const c of ok) TRK[c] = { p: state.tickers[c].price, t: Date.now(), b };
+  trkSave(); trackView();
+  return ok.length;
+}
+// 차트 위 버튼과 시작 가격 선
+function trackView() {
+  const code = state.market, x = TRK[code], r = trkRate(code), el = $('trkBtn');
+  const h = x ? `추적 <b class="${r == null ? '' : cls(r)}">${r == null ? '…' : trkPct(r)}</b>` : '추적 시작';
+  if (el.innerHTML !== h) el.innerHTML = h;
+  el.classList.toggle('on', !!x);
+  const key = x ? code + x.p : '';
+  if (key === trkKey) return;
+  if (trkLine) { candleS.removePriceLine(trkLine); trkLine = null; }
+  if (x) trkLine = candleS.createPriceLine({ price: x.p, color: '#ffc93c', lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: '추적 시작' });
+  trkKey = key;
+}
+function trkRender() {
+  const code = state.market, x = TRK[code], t = state.tickers[code], r = trkRate(code), btc = state.tickers['KRW-BTC']?.price;
+  const others = Object.keys(TRK).sort((a, b) => (trkRate(b) ?? -9) - (trkRate(a) ?? -9)), rest = favs().filter(c => !TRK[c]);
+  const br = x && x.b && btc ? btc / x.b - 1 : null;
+  $('trkBody').innerHTML = (x ? `<div class="trkbig ${r == null ? '' : cls(r)}">${r == null ? '…' : trkPct(r)}</div>
+      <dl><dt>시작</dt><dd>${fmtP(code, x.p)} · ${trkWhen(x.t)}</dd><dt>지금</dt><dd>${t ? fmtP(code, t.price) : '-'} · ${trkAge(x.t) === '방금' ? '방금 시작' : trkAge(x.t) + '째'}</dd>
+      ${br != null && !/BTC/.test(baseOf(code)) ? `<dt>같은 기간 비트코인</dt><dd><span class="${cls(br)}">${trkPct(br)}</span>${r != null ? `<br>${Math.abs(r - br) < 0.0005 ? '비트코인과 비슷해요' : `비트코인보다 ${Math.abs((r - br) * 100).toFixed(2)}%p ${r > br ? '앞서요' : '뒤처져요'}`}` : ''}</dd>` : ''}</dl>
+      <div class="trkact"><button class="ghost" data-trk="stop">추적 끝내기</button><button class="solid" data-trk="again">지금부터 다시</button></div>` : `<p class="hint3">${esc(labelOf(code))}는 추적하고 있지 않아요.</p><div class="trkact"><button class="solid" data-trk="again">지금 가격부터 추적</button></div>`)
+    + (others.length ? `<h3>추적 중 <small>${others.length}개 · 많이 오른 순</small></h3><ul class="trkl">${others.map(c => { const q = trkRate(c); return `<li><button data-trkgo="${esc(c)}"><b>${esc(labelOf(c))}${exOf(c) === 'binance' ? ' <small>선물</small>' : ''}</b><small>${trkAge(TRK[c].t)}</small><em class="${q == null ? '' : cls(q)}">${q == null ? '-' : trkPct(q)}</em></button></li>`; }).join('')}</ul>` : '')
+    + (rest.length ? `<div class="trkact"><button class="ghost" data-trk="all">'${esc(folder().name)}' 폴더의 나머지 ${rest.length}개도 지금부터 추적</button></div>` : '');
+}
+async function trkOpen() {
+  $('trkTitle').textContent = `${labelOf(state.market)} 추적`;
+  trkRender();
+  if (!$('trkDlg').open) $('trkDlg').showModal();
+  // 관심종목에서 뺀 코인 등 시세가 없는 것은 한 번 받아 옴
+  const miss = [...new Set(['KRW-BTC', ...Object.keys(TRK), ...favs()])].filter(c => !state.tickers[c]);
+  try { const up = miss.filter(c => exOf(c) === 'upbit'); if (up.length) for (const t of await upbitSnapshot(up)) state.tickers[t.code] = state.tickers[t.code] || t; } catch {}
+  if (miss.some(c => exOf(c) === 'binance')) { try { await loadTickers(miss.filter(c => exOf(c) === 'binance')); } catch {} }
+  if (miss.length && $('trkDlg').open) trkRender();
+}
+$('trkBtn').addEventListener('click', () => {
+  if (TRK[state.market]) { trkOpen(); return; }
+  if (!trkStart([state.market])) { showToast('시세를 받은 뒤에 다시 눌러 주세요', 2000); return; }
+  showToast(`${labelOf(state.market)} ${fmtP(state.market, TRK[state.market].p)}부터 추적해요. 다시 누르면 자세히`, 3000);
+});
+$('trkDlg').addEventListener('click', async e => {
+  if (e.target === $('trkDlg') || e.target.closest('[data-trkclose]')) { $('trkDlg').close(); return; }
+  const go = e.target.closest('[data-trkgo]');
+  if (go) { $('trkDlg').close(); if (go.dataset.trkgo !== state.market) select(go.dataset.trkgo); return; }
+  const act = e.target.closest('[data-trk]')?.dataset.trk;
+  if (!act) return;
+  if (act === 'all') showToast(`${trkStart(favs().filter(c => !TRK[c]))}개를 지금부터 추적해요`, 2500);
+  else {
+    // 이미 쌓인 기록이 지워지는 일이라 한 번 물어봄
+    if (TRK[state.market] && !(await ask({ title: act === 'stop' ? '추적을 끝낼까요?' : '지금 가격부터 다시 추적할까요?', text: '지금까지의 시작 가격과 날짜는 지워져요.', ok: act === 'stop' ? '끝내기' : '다시 시작', danger: act === 'stop' }))) return;
+    if (act === 'stop') { delete TRK[state.market]; trkSave(); trackView(); }
+    else if (!trkStart([state.market])) showToast('시세를 받은 뒤에 다시 눌러 주세요', 2000);
+  }
+  trkRender(); renderWatch();
+});
+setInterval(() => { if ($('trkDlg').open && document.visibilityState === 'visible') trkRender(); }, 3000);
 // ---------- 여러 차트: 종목마다 차트를 위아래로 쌓아 보기 ----------
 // 시간축과 십자선만 맞추고, 가격축·지표는 차트마다 따로(가격대가 달라도 각자 자동으로 맞춤)
 const M_MAX = 8;
@@ -3331,6 +3480,7 @@ function mCreate(code) {
 
 // 켜 둔 지표를 그림: 캔들 위 지표 + 아래 창 지표
 function mBuild(o) {
+  o.dirty = true;
   o.ind.forEach(x => o.chart.removeSeries(x.series));
   o.ind = [];
   if (o.volS) { o.chart.removeSeries(o.volS); o.volS = null; }
@@ -3387,29 +3537,39 @@ function mBuild(o) {
   o.chart.panes().forEach((pn, i) => pn.setStretchFactor(paneFactor(ids[i]) * (i === 0 ? 1 : 1)));
 }
 function mDraw(o) {
+  const t9 = performance.now(), live = o.dn === o.cs.length && o.d0 === o.cs[0]?.time && o.cs.length > 1 && !o.dirty;
+  o.dn = o.cs.length; o.d0 = o.cs[0]?.time; o.dirty = false;
   // 앞쪽에 봉이 붙어 길어질 때 예전 지표 점이 남아 있으면 차트 라이브러리가 오류를 내서 먼저 비움
   const t0 = o.cs[0]?.time;
   if (o.t0 !== t0) { for (const x of o.ind) x.series.setData([]); if (o.volS) o.volS.setData([]); o.t0 = t0; }
-  o.candleS.setData(o.cs);
-  if (o.volS) o.volS.setData(o.cs.map(volBar));
+  const endc = o.cs[o.cs.length - 1];
+  if (live) { o.candleS.update(endc); if (o.volS) o.volS.update(volBar(endc)); }
+  else { o.candleS.setData(o.cs); if (o.volS) o.volS.setData(o.cs.map(volBar)); }
   const cs = o.cs.filter(c => !c.fill); // 채워 넣은 빈 봉은 빼고 계산해야 큰 차트와 값이 같음
   const data = {};
   for (const d of IND) if (d.on && SPEC[d.id]) { try { data[d.id] = SPEC[d.id].calc(cs.map(c => c.close), cs); } catch { data[d.id] = {}; } }
   for (const x of o.ind) {
     const arr = data[x.id]?.[x.key] || [];
+    if (live && !x.breaks) {
+      const j = cs.length - (x.key === 'lag' ? pv('ichi', 'd') : 1), v = arr[j];
+      if (v != null) x.series.update(x.hist ? { time: cs[j].time, value: v, color: v >= 0 ? 'rgba(240,69,79,.6)' : 'rgba(61,127,255,.6)' } : { time: cs[j].time, value: v });
+      continue;
+    }
     if (x.hist) { x.series.setData(cs.flatMap((c, i) => (arr[i] == null ? [] : [{ time: c.time, value: arr[i], color: arr[i] >= 0 ? 'rgba(240,69,79,.6)' : 'rgba(61,127,255,.6)' }]))); continue; }
     x.series.setData(x.breaks ? gapLine(arr, cs) : cs.flatMap((c, i) => (arr[i] == null ? [] : [{ time: c.time, value: arr[i] }])));
   }
   o.marks.setMarkers(data.csr ? data.csr.marks.filter(m => m.t === 'L' || m.t === 'S').map(({ i, t }) => (t === 'L'
     ? { time: cs[i].time, position: 'belowBar', color: '#7cfc00', shape: 'arrowUp', size: 1.1 }
     : { time: cs[i].time, position: 'aboveBar', color: '#ff4fd8', shape: 'arrowDown', size: 1.1 })) : []);
+  o.cost = performance.now() - t9;
+  if (live) return;
   const d = cs.length ? pdec(o.code, cs[cs.length - 1].close) : 2;
   o.candleS.applyOptions({ priceFormat: { type: 'custom', formatter: v => fmtP(o.code, v), minMove: 1 / 10 ** d } });
 }
 // 시세가 들어오면 마지막 봉만 고치고, 지표는 1초에 한 번만 다시 계산
 function mScheduleDraw(o) {
   if (o.timer) return;
-  o.timer = setTimeout(() => { o.timer = null; mDraw(o); }, 1000);
+  o.timer = setTimeout(() => { o.timer = null; if (multiOpen()) mDraw(o); }, Math.min(4000, Math.max(1000, (o.cost || 0) * 8 * M.charts.size)));
 }
 
 // 거래가 없던 시간(업비트는 그 봉을 빼고 줌)을 직전 종가의 평평한 봉으로 채움
@@ -3491,6 +3651,7 @@ async function mFix(o) {
     if (tf !== state.tf || o.tf !== tf.id || M.charts.get(o.code) !== o) return;
     const at = new Map(o.cs.map(c => [c.time, c]));
     for (const c of rows.map(toChart)) { const x = at.get(c.time); if (x) { Object.assign(x, c); delete x.fill; } }
+    o.dirty = true;
     mDraw(o);
   } catch { /* 다음 봉에서 다시 */ }
 }
@@ -4423,7 +4584,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 57';
+$('ver').textContent = '버전 58';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
