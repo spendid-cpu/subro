@@ -560,3 +560,8 @@ html,body{touch-action:pan-x pan-y}
 .favlist button.favnew{display:block;text-align:center;border-style:dashed;color:var(--acc);font-weight:600;font-size:14px}
 .favlist{max-height:60dvh;overflow-y:auto}
 .dlg.ask,.dlg.small{height:fit-content}
+
+/* 폴더 탭 끌기 */
+.folders{position:relative}
+.folders.sorting{touch-action:none}
+.folders .tabdrag{position:relative;z-index:3;border-color:var(--fc);color:var(--ink);box-shadow:0 6px 18px rgba(0,0,0,.5);background:var(--panel)}
