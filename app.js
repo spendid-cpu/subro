@@ -2968,10 +2968,15 @@ setInterval(() => { if (document.visibilityState === 'visible') loadSupply(); },
 // ---------- '주목' 폴더: 업비트에서 지금 눈에 띄게 움직이는 코인을 조건으로 자동으로 모음 ----------
 // 추천이 아님: 2026년 1~12월 업비트 일봉으로 재 보니 이 조건에 맞은 코인은 7일 뒤 성적이 같은 날 평균보다 나빴음
 var TRD = { items: [], why: {}, line: {}, note: '' }; // '추세돌파' 폴더
-// 자동 폴더 거르기: cap 최소 시총(원, 음수면 그 금액 이하만), fl 유통 80% 이상만, cau 업비트 주의 종목 빼기
-var PF = { cap: 0, fl: 0, cau: 0 };
-try { Object.assign(PF, JSON.parse(store.get('pkFilter', '{}'))); } catch {}
-const PF_CAPS = [[0, '시총 전체'], [-1e11, '1천억↓'], [5e11, '5천억↑'], [3e12, '3조↑']];
+// 자동 폴더 거르기: caps 고른 시총 구간 번호들(비면 전체), fl 유통 80% 이상만, cau 업비트 주의 종목 빼기
+var PF = { caps: [], fl: 0, cau: 0 };
+try {
+  const o = JSON.parse(store.get('pkFilter', '{}')) || {};
+  PF.fl = o.fl ? 1 : 0; PF.cau = o.cau ? 1 : 0;
+  // 예전 버튼식 값(cap)은 같은 뜻의 구간으로 바꿈
+  PF.caps = Array.isArray(o.caps) ? [0, 1, 2, 3].filter(i => o.caps.includes(i)) : { '-100000000000': [0], 500000000000: [2, 3], 3000000000000: [3] }[o.cap] || [];
+} catch {}
+const PF_CAPS = [[0, 1e11, '1천억 이하'], [1e11, 5e11, '1천억~5천억'], [5e11, 3e12, '5천억~3조'], [3e12, Infinity, '3조 이상']]; // 초과 ~ 이하
 var trdS = null, trdM = null; // 차트에 그리는 하락 추세선
 var LOW = { items: [], why: {}, note: '' }; // '저점공략' 폴더
 var PK = { items: [], why: {}, at: 0, busy: false, note: '' };
@@ -2987,30 +2992,51 @@ const pkRaw = () => (state.fi === TRD_FI ? TRD : state.fi === LOW_FI ? LOW : PK)
 function pkPass(o) {
   if (!o) return [];
   return o.items.filter(c => {
-    if (PF.cap) { const m = capOf(c); if (m == null || (PF.cap > 0 ? m < PF.cap : m > -PF.cap)) return false; } // 시총을 모르는 코인은 뺌
+    if (PF.caps.length) { const m = capOf(c); if (m == null || !PF.caps.some(i => m > PF_CAPS[i][0] && m <= PF_CAPS[i][1])) return false; } // 시총을 모르는 코인은 뺌
     if (PF.fl) { const s = SUP && supOf(c); if (!s || s[0] / s[1] < 0.8) return false; }
     return !(PF.cau && FLAG && FLAG.map[c]);
   }).slice(0, LOW_MAX);
 }
-const pkWait = () => (PF.cap || PF.fl ? pkRaw().items.filter(c => !SUP || !SUP.t[supBase(c)]).length : 0); // 시총을 아직 못 받은 코인 수
-const pkNone = () => { const n = pkRaw() ? pkRaw().items.length : 0; return n ? (pkWait() ? `시총을 확인하는 중이에요… (${pkWait()}개 남음)` : `${n}개 중 거르기 조건에 맞는 코인이 없어요. 위 버튼으로 조건을 풀어 보세요.`) : ''; };
+const pkWait = () => (PF.caps.length || PF.fl ? pkRaw().items.filter(c => !SUP || !SUP.t[supBase(c)]).length : 0); // 시총을 아직 못 받은 코인 수
+const pkNone = () => { const n = pkRaw() ? pkRaw().items.length : 0; return n ? (pkWait() ? `시총을 확인하는 중이에요… (${pkWait()}개 남음)` : `${n}개 중 거르기 조건에 맞는 코인이 없어요. 위 '필터'를 눌러 조건을 풀어 보세요.`) : ''; };
 function pkFilters() {
   const el = $('pkFilter'), o = folder().pick ? pkRaw() : null;
   el.hidden = !o || !o.items.length;
   $('btcWarn').hidden = true;
   if (el.hidden) return;
-  const w = pkWait(), b = (k, v, t, on) => `<button data-pf="${k}" data-v="${v}" aria-pressed="${on}">${t}</button>`;
-  const h = PF_CAPS.map(([v, t]) => b('cap', v, t, PF.cap === v)).join('') + '<i></i>' + b('fl', PF.fl ? 0 : 1, '유통 80%↑', !!PF.fl) + b('cau', PF.cau ? 0 : 1, '주의 빼기', !!PF.cau) + (w && favs().length ? `<small>${w}개 확인 중</small>` : '');
+  // 켜 둔 조건은 옆에 보여 주고, 누르면 바로 풀림
+  const w = pkWait(), on = [...PF.caps.map(i => ['cap' + i, '시총 ' + PF_CAPS[i][2]]), ...(PF.fl ? [['fl', '유통 80%↑']] : []), ...(PF.cau ? [['cau', '주의 빼기']] : [])];
+  const h = `<button data-pfopen aria-haspopup="dialog" aria-pressed="${on.length > 0}"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M7 12h10M10 19h4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>필터${on.length ? ' ' + on.length : ''}</button>`
+    + on.map(([k, t]) => `<button data-pfoff="${k}" class="pfchip" aria-label="${t} 조건 풀기">${t} ✕</button>`).join('') + (w ? `<small>${w}개 확인 중</small>` : '');
   if (el.innerHTML !== h) el.innerHTML = h;
+  if ($('pfDlg').open) pfRender();
   const k = pkDay['KRW-BTC'], t = state.tickers['KRW-BTC'];
   if (state.fi === TRD_FI && k && t && k.c.length > 19) $('btcWarn').hidden = t.price >= (k.c.slice(-19).reduce((s, x) => s + x, 0) + t.price) / 20;
 }
-$('pkFilter').addEventListener('click', e => {
-  const b = e.target.closest('[data-pf]');
-  if (!b) return;
-  PF[b.dataset.pf] = +b.dataset.v;
+function pfSet(k) {
+  if (k === 'reset') { PF.caps = []; PF.fl = PF.cau = 0; }
+  else if (k.startsWith('cap')) { const i = +k.slice(3); PF.caps = PF.caps.includes(i) ? PF.caps.filter(x => x !== i) : [...PF.caps, i].sort(); }
+  else PF[k] = PF[k] ? 0 : 1;
   store.set('pkFilter', JSON.stringify(PF));
   pkRender();
+}
+function pfRender() {
+  const o = pkRaw(), n = pkPass(o).length, w = pkWait();
+  const b = (k, t, on) => `<button data-pf="${k}" aria-pressed="${!!on}">${t}</button>`;
+  const h = `<h3>시가총액 <small>여러 개 고를 수 있어요</small></h3><div class="pfopt">${PF_CAPS.map((x, i) => b('cap' + i, x[2], PF.caps.includes(i))).join('')}</div>
+    <h3>그 밖에</h3><div class="pfopt">${b('fl', '유통 80% 이상만', PF.fl)}${b('cau', '주의 종목 빼기', PF.cau)}</div>
+    <div class="trkact"><button class="ghost" data-pf="reset">모두 풀기</button><button class="solid" data-pfclose>${w ? `${w}개 확인 중…` : `${n}개 보기`}</button></div>`;
+  if ($('pfBody').innerHTML !== h) $('pfBody').innerHTML = h;
+}
+$('pkFilter').addEventListener('click', e => {
+  const off = e.target.closest('[data-pfoff]');
+  if (off) { pfSet(off.dataset.pfoff); return; }
+  if (e.target.closest('[data-pfopen]')) { pfRender(); $('pfDlg').showModal(); }
+});
+$('pfDlg').addEventListener('click', e => {
+  if (e.target === $('pfDlg') || e.target.closest('[data-pfclose]')) { $('pfDlg').close(); return; }
+  const b = e.target.closest('[data-pf]');
+  if (b) { pfSet(b.dataset.pf); pfRender(); }
 });
 const fmtCap = v => (v >= 1e12 ? (v / 1e12).toFixed(v >= 1e13 ? 0 : 1) + '조' : Math.round(v / 1e8).toLocaleString('ko-KR') + '억');
 // b: 마감된 일봉, p: 지금 가격, v: 24시간 거래대금, rate: 오늘 등락률, btc7: 비트코인 7일 수익률
@@ -4584,7 +4610,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 59';
+$('ver').textContent = '버전 60';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

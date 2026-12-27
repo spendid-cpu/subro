@@ -596,3 +596,12 @@ html,body{touch-action:pan-x pan-y}
 .trkl li::before,.tagl li::before{content:none}
 .trkl li button{background:none;border:0;border-top:1px solid var(--line);border-radius:0;padding:0 2px}
 .trkbtn{background:none}
+
+/* 필터 창 */
+.pkfilter [data-pfopen]{display:flex;align-items:center;gap:6px;padding:0 14px}
+.pkfilter .pfchip{color:var(--ink)}
+#pfBody h3{margin:14px 16px 8px;font-size:14px}
+#pfBody h3 small{color:var(--mut);font-weight:400;font-size:12px;margin-left:4px}
+.pfopt{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 16px}
+.pfopt button{min-height:44px;border:1px solid var(--line);border-radius:10px;background:none;color:var(--ink);font-size:13.5px;padding:0 6px}
+.pfopt button[aria-pressed="true"]{border-color:var(--acc);color:var(--acc);background:rgba(255,201,60,.1);font-weight:700}
