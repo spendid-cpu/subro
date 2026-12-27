@@ -598,31 +598,46 @@ function nameCell(code) {
   return `<span class="nm"><b>${main}${exBadge(code)}</b><small>${sub}${tagsOf(code).length ? ` <i class="tagx">${tagText(code, 2)}</i>` : ''}</small><span class="bdg">${badgeHtml(code)}</span></span>`;
 }
 
-// 관심종목 정렬(헤더를 눌러 바꿈): '' 내가 정한 순서 · rate- 많이 오른 순 · rate+ 많이 내린 순 · turn- 거래대금 순 · name 이름 순
-const SORTS = { '': '', 'rate-': '상승률 ▼', 'rate+': '하락률 ▼', 'turn-': '거래대금 ▼', name: '이름 ▲' };
+// 관심종목 정렬: 위쪽 정렬 버튼을 눌러 창에서 고름
+const SORTS = { '': '내가 정한 순서', 'rate-': '많이 오른 순', 'rate+': '많이 내린 순', 'turn-': '거래대금 많은 순', 'cap-': '시총 큰 순', 'cap+': '시총 작은 순', 'trk-': '추적 수익 순', name: '이름 순' };
 let wlSort = SORTS[store.get('wlSort', '')] !== undefined ? store.get('wlSort', '') : '';
+const sortName = k => (k === '' && folder().paper ? '기본 순서' : SORTS[k]); // 자동 폴더는 직접 순서를 정할 수 없음
+const usdtKrw = () => state.tickers['KRW-USDT']?.price || 1400;
+function capKrw(code) {
+  const c = capOf(code);
+  if (c == null || exOf(code) !== 'binance') return c;
+  const m = baseOf(code).match(/^1000+/), up = state.tickers['KRW-' + supBase(code)]; // 원화 시세가 있으면 그 값으로, 없으면 달러 시총을 환율로
+  if (up && up.price > 0) return supOf(code)[0] * up.price;
+  return c * usdtKrw() / (m ? +m[0] : 1);
+}
 function sortedFavs() {
   const list = favs();
   if (!wlSort || state.editing) return list;
-  const T = c => state.tickers[c] || {};
-  const key = { 'rate-': c => -(T(c).rate ?? -1e9), 'rate+': c => (T(c).rate ?? 1e9), 'turn-': c => -(T(c).turnover || 0) }[wlSort];
-  return [...list].sort(key ? (x, y) => key(x) - key(y) : (x, y) => labelOf(x).localeCompare(labelOf(y)));
+  if (wlSort === 'name') return [...list].sort((x, y) => labelOf(x).localeCompare(labelOf(y)));
+  const T = c => state.tickers[c] || {}, dir = wlSort.endsWith('+') ? 1 : -1;
+  const val = { rate: c => T(c).rate, turn: c => (T(c).turnover == null ? null : T(c).turnover * (exOf(c) === 'binance' ? usdtKrw() : 1)), // 달러 거래대금은 원화로 바꿔 비교
+     cap: capKrw, trk: trkRate }[wlSort.slice(0, -1)];
+  // 값이 없는 종목(시세·시총을 아직 못 받음, 추적 안 함)은 항상 맨 뒤
+  const v = new Map(list.map(c => [c, val(c)]));
+  return [...list].sort((x, y) => { const a = v.get(x), b = v.get(y); return a == null || b == null ? (a == null) - (b == null) : (a - b) * dir; });
 }
 function renderSortHead() {
   const h = $('wlhead');
-  h.querySelector('.c-name').innerHTML = '종목' + (wlSort === 'name' ? ' <em class="srt">이름 ▲</em>' : '');
-  h.querySelector('.c-px').innerHTML = (wlSort && wlSort !== 'name' ? `<em class="srt">${SORTS[wlSort]}</em> ` : '') + '현재가 · 전일 대비<small>거래대금 · 김프/펀딩</small>';
+  $('sortBtn').innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 20l-4-4M7 20l4-4M17 20V4M17 4l-4 4M17 4l4 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${sortName(wlSort)}</span>`;
   h.classList.toggle('sorted', !!wlSort);
 }
 function setSort(s) {
   wlSort = s; store.set('wlSort', s);
   renderWatch();
-  if (s) showToast(`${SORTS[s].replace(/ [▲▼]/, '')} 순으로 정렬했어요 · 순서 바꾸기는 정렬을 끄면 돼요`, 2500);
-  else showToast('내가 정한 순서로 돌아왔어요', 1800);
 }
-$('wlhead').addEventListener('click', e => {
-  if (e.target.closest('.c-name')) setSort(wlSort === 'name' ? '' : 'name');
-  else if (e.target.closest('.c-px')) { const order = ['', 'rate-', 'rate+', 'turn-']; setSort(order[(order.indexOf(wlSort) + 1) % order.length] ?? ''); }
+$('wlhead').addEventListener('click', () => {
+  $('sortList').innerHTML = Object.keys(SORTS).map(k => `<button data-sort="${k}" role="radio" aria-checked="${k === wlSort}">${sortName(k)}<span aria-hidden="true">${k === wlSort ? '✓' : ''}</span></button>`).join('');
+  $('sortDlg').showModal();
+});
+$('sortDlg').addEventListener('click', e => {
+  const b = e.target.closest('[data-sort]');
+  if (b) setSort(b.dataset.sort);
+  if (b || e.target === $('sortDlg') || e.target.closest('[data-sortclose]')) $('sortDlg').close();
 });
 // 정렬 중이면 시세가 바뀌는 대로 5초마다 순서 다시 맞춤
 let lastOrder = '';
@@ -803,7 +818,7 @@ function gEnd(cancelled) {
 // 끌기: 손가락이 이웃 줄의 가운데를 넘으면 실제로 순서를 바꾸고, 끄는 줄은 손가락을 따라감
 function beginDrag() {
   if (!G.li || G.mode !== 'press') return;
-  if (wlSort) { G.mode = 'scroll'; showToast('정렬 중에는 순서를 바꿀 수 없어요. 위쪽 정렬 글자를 눌러 끄세요', 2500); return; }
+  if (wlSort) { G.mode = 'scroll'; showToast('순서를 직접 바꾸려면 위쪽 정렬에서 ‘내가 정한 순서’를 골라 주세요', 2500); return; }
   closeSwipe();
   G.mode = 'drag';
   navigator.vibrate?.(20);
@@ -4610,7 +4625,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 60';
+$('ver').textContent = '버전 61';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

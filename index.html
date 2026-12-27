@@ -45,7 +45,7 @@
   <p id="btcWarn" class="picknote warnnote" hidden>지금 비트코인이 <b>일봉 MA20 아래</b>예요. 지난 기록에서 이럴 때 나온 돌파는 7일 뒤 평균 4.8% 내렸어요.</p>
   <div id="pkFilter" class="pkfilter" role="group" aria-label="거르기" hidden></div>
   <button id="favAll" class="favall" hidden></button>
-  <div class="wlhead" id="wlhead"><span class="c-name">종목</span><span class="c-spark">흐름</span><span class="c-px">현재가 · 전일 대비<small>거래대금 · 김프/펀딩</small></span></div>
+  <div class="wlhead" id="wlhead"><span class="c-name"><button id="sortBtn" class="sortbtn" aria-haspopup="dialog" aria-label="정렬 순서 고르기"></button></span><span class="c-spark">흐름</span><span class="c-px">현재가 · 전일 대비<small>거래대금 · 김프/펀딩</small></span></div>
   <p id="gestureTip" class="tip" hidden>
     <span>종목도 폴더도 길게 눌러 끌면 순서가 바뀌어요. 종목은 왼쪽으로 밀면 삭제돼요.</span>
     <button id="tipClose" class="ghost" aria-label="안내 닫기">알겠어요</button>
@@ -151,6 +151,10 @@
   <ul id="flagBody"></ul>
   <div id="tagBody"></div>
   <div id="supBody"></div>
+</dialog>
+<dialog id="sortDlg" class="dlg flagdlg" aria-labelledby="sortTitle">
+  <div class="dlghead"><b id="sortTitle">정렬 순서</b><button class="close" data-sortclose>닫기</button></div>
+  <div id="sortList" class="sortlist" role="radiogroup" aria-labelledby="sortTitle"></div>
 </dialog>
 <dialog id="pfDlg" class="dlg flagdlg" aria-labelledby="pfTitle">
   <div class="dlghead"><b id="pfTitle">필터</b><button class="close" data-pfclose>닫기</button></div>
