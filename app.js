@@ -146,7 +146,7 @@ const state = {
 const PICK_FI = 6, LOW_FI = 7, TRD_FI = 8;
 const pickOn = () => store.get('pickOn', '0') === '1';
 // 6번은 '주목' 폴더: 조건에 맞는 코인이 자동으로 모임
-const folder = () => (state.fi === TRD_FI ? { name: '추세돌파', items: TRD ? TRD.items : [], paper: true, pick: true } : state.fi === LOW_FI ? { name: '저점공략', items: LOW ? LOW.items : [], paper: true, pick: true } : state.fi === PICK_FI ? { name: '주목', items: PK ? PK.items : [], paper: true, pick: true } : state.fi === 5 ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
+const folder = () => (state.fi === TRD_FI ? { name: '추세돌파', items: pkPass(TRD), paper: true, pick: true } : state.fi === LOW_FI ? { name: '저점공략', items: pkPass(LOW), paper: true, pick: true } : state.fi === PICK_FI ? { name: '주목', items: pkPass(PK), paper: true, pick: true } : state.fi === 5 ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
 const favs = () => folder().items;
 // 별을 누르면 담길 폴더. 자동 폴더(주목·가상매매)를 보고 있으면 첫 번째 폴더
 // 자동 폴더에서 별을 누르면 마지막으로 담았던 내 폴더로
@@ -382,7 +382,7 @@ $('back').addEventListener('click', () => { location.hash = 'watch'; });
 
 // ---------- 폴더 ----------
 function renderFolders() {
-  $('folders').innerHTML = `<button role="tab" data-fi="7" aria-selected="${state.fi === LOW_FI}" style="--fc:#7fb2ff"><span class="flag" aria-hidden="true"></span>저점공략<small>${LOW ? LOW.items.length : 0}</small></button><button role="tab" data-fi="8" aria-selected="${state.fi === TRD_FI}" style="--fc:#5fe0ba"><span class="flag" aria-hidden="true"></span>추세돌파<small>${TRD ? TRD.items.length : 0}</small></button>` + (!pickOn() ? '' : `<button role="tab" data-fi="6" aria-selected="${state.fi === PICK_FI}" style="--fc:#7cfc00"><span class="flag" aria-hidden="true"></span>주목<small>${PK ? PK.items.length : 0}</small></button>`) + state.folders.map((f, i) => `
+  $('folders').innerHTML = `<button role="tab" data-fi="7" aria-selected="${state.fi === LOW_FI}" style="--fc:#7fb2ff"><span class="flag" aria-hidden="true"></span>저점공략<small>${pkPass(LOW).length}</small></button><button role="tab" data-fi="8" aria-selected="${state.fi === TRD_FI}" style="--fc:#5fe0ba"><span class="flag" aria-hidden="true"></span>추세돌파<small>${pkPass(TRD).length}</small></button>` + (!pickOn() ? '' : `<button role="tab" data-fi="6" aria-selected="${state.fi === PICK_FI}" style="--fc:#7cfc00"><span class="flag" aria-hidden="true"></span>주목<small>${pkPass(PK).length}</small></button>`) + state.folders.map((f, i) => `
     <button role="tab" data-fi="${i}" aria-selected="${i === state.fi}" style="--fc:${FOLDER_COLORS[i]}">
       <span class="flag" aria-hidden="true"></span>${esc(f.name)}<small>${f.items.length}</small>
     </button>`).join('') + `
@@ -490,10 +490,11 @@ function renderWatch() {
   $('emptyName').textContent = folder().name;
   $('empty').classList.toggle('paper', !!folder().paper);
   $('empty').classList.toggle('pklist', !!folder().pick);
-  $('pickEmpty').textContent = (state.fi === TRD_FI ? TRD && TRD.note : state.fi === LOW_FI ? LOW && LOW.note : PK && PK.note) || '';
+  $('pickEmpty').textContent = (state.fi === TRD_FI ? TRD && TRD.note : state.fi === LOW_FI ? LOW && LOW.note : PK && PK.note) || (folder().pick ? pkNone() : '');
   $('pickNote').hidden = state.fi !== PICK_FI || n === 0;
   $('lowNote').hidden = state.fi !== LOW_FI || n === 0;
   $('trdNote').hidden = state.fi !== TRD_FI || n === 0;
+  pkFilters();
   $('favAll').hidden = !folder().pick || n === 0;
   $('favAll').textContent = `☆ ${n}개 모두 내 폴더에 담기`;
   $('wl').classList.toggle('paper', !!folder().paper);
@@ -2661,7 +2662,7 @@ async function loadSupply() {
     await loadMarkets('upbit');
     const ms = {};
     for (const m of Object.values(state.markets)) if (m.ex === 'upbit' && m.code.startsWith('KRW-')) ms[m.base] = m.code;
-    const now = Date.now(), first = [state.market, ...favs(), ...allFavs()].map(supBase);
+    const now = Date.now(), first = [state.market, ...(folder().pick ? pkRaw().items : favs()), ...LOW.items, ...TRD.items, ...allFavs()].map(supBase);
     const need = [...new Set([...first, ...Object.keys(ms)])].filter(b => ms[b] && now - (SUP.t[b] || 0) > 86400e3).slice(0, 50);
     if (!need.length) { SUP.next = now + 600000; SUP.busy = false; return; }
     const tk = await upbitSnapshot([...need.map(b => ms[b]), ...(need.includes('USDT') ? [] : ['KRW-USDT'])]);
@@ -2686,6 +2687,7 @@ async function loadSupply() {
     }
     store.set('supply', JSON.stringify({ v: 2, map: SUP.map, t: SUP.t, h: SUP.h }));
     renderFlags();
+    if (folder().pick && !$('vWatch').hidden) pkRender();
   } catch { SUP.next = Date.now() + 60000; }
   SUP.busy = false;
 }
@@ -2746,6 +2748,10 @@ setInterval(() => { if (document.visibilityState === 'visible') loadSupply(); },
 // ---------- '주목' 폴더: 업비트에서 지금 눈에 띄게 움직이는 코인을 조건으로 자동으로 모음 ----------
 // 추천이 아님: 2026년 1~12월 업비트 일봉으로 재 보니 이 조건에 맞은 코인은 7일 뒤 성적이 같은 날 평균보다 나빴음
 var TRD = { items: [], why: {}, line: {}, note: '' }; // '추세돌파' 폴더
+// 자동 폴더 거르기: cap 최소 시총(원), fl 유통 80% 이상만, cau 업비트 주의 종목 빼기
+var PF = { cap: 0, fl: 0, cau: 0 };
+try { Object.assign(PF, JSON.parse(store.get('pkFilter', '{}'))); } catch {}
+const PF_CAPS = [[0, '시총 전체'], [5e11, '5천억↑'], [3e12, '3조↑']];
 var trdS = null, trdM = null; // 차트에 그리는 하락 추세선
 var LOW = { items: [], why: {}, note: '' }; // '저점공략' 폴더
 var PK = { items: [], why: {}, at: 0, busy: false, note: '' };
@@ -2756,6 +2762,37 @@ const PK_STABLE = /^KRW-(USDT|USDC|USDS|USD1|USDE|DAI|PYUSD|TUSD|FDUSD|RLUSD)$/;
 let pkDay = {}; // code → { d: 날짜, c: 마감된 종가 119개, x: [[고가, 거래대금], …] 최근 25개, h: 고가 119개 }. 하루에 한 번만 받음
 try { pkDay = JSON.parse(store.get('pkDay4', '{}')) || {}; } catch { pkDay = {}; }
 store.del('pkDay'); store.del('pkDay2'); store.del('pkDay3');
+const capOf = code => { const s = SUP && supOf(code), t = state.tickers[code]; return s && t && t.price > 0 ? s[0] * t.price : null; };
+const pkRaw = () => (state.fi === TRD_FI ? TRD : state.fi === LOW_FI ? LOW : PK);
+function pkPass(o) {
+  if (!o) return [];
+  return o.items.filter(c => {
+    if (PF.cap && !(capOf(c) >= PF.cap)) return false;
+    if (PF.fl) { const s = SUP && supOf(c); if (!s || s[0] / s[1] < 0.8) return false; }
+    return !(PF.cau && FLAG && FLAG.map[c]);
+  }).slice(0, LOW_MAX);
+}
+const pkWait = () => (PF.cap || PF.fl ? pkRaw().items.filter(c => !SUP || !SUP.t[supBase(c)]).length : 0); // 시총을 아직 못 받은 코인 수
+const pkNone = () => { const n = pkRaw() ? pkRaw().items.length : 0; return n ? (pkWait() ? `시총을 확인하는 중이에요… (${pkWait()}개 남음)` : `${n}개 중 거르기 조건에 맞는 코인이 없어요. 위 버튼으로 조건을 풀어 보세요.`) : ''; };
+function pkFilters() {
+  const el = $('pkFilter'), o = folder().pick ? pkRaw() : null;
+  el.hidden = !o || !o.items.length;
+  $('btcWarn').hidden = true;
+  if (el.hidden) return;
+  const w = pkWait(), b = (k, v, t, on) => `<button data-pf="${k}" data-v="${v}" aria-pressed="${on}">${t}</button>`;
+  const h = PF_CAPS.map(([v, t]) => b('cap', v, t, PF.cap === v)).join('') + '<i></i>' + b('fl', PF.fl ? 0 : 1, '유통 80%↑', !!PF.fl) + b('cau', PF.cau ? 0 : 1, '주의 빼기', !!PF.cau) + (w && favs().length ? `<small>${w}개 확인 중</small>` : '');
+  if (el.innerHTML !== h) el.innerHTML = h;
+  const k = pkDay['KRW-BTC'], t = state.tickers['KRW-BTC'];
+  if (state.fi === TRD_FI && k && t && k.c.length > 19) $('btcWarn').hidden = t.price >= (k.c.slice(-19).reduce((s, x) => s + x, 0) + t.price) / 20;
+}
+$('pkFilter').addEventListener('click', e => {
+  const b = e.target.closest('[data-pf]');
+  if (!b) return;
+  PF[b.dataset.pf] = +b.dataset.v;
+  store.set('pkFilter', JSON.stringify(PF));
+  pkRender();
+});
+const fmtCap = v => (v >= 1e12 ? (v / 1e12).toFixed(v >= 1e13 ? 0 : 1) + '조' : Math.round(v / 1e8).toLocaleString('ko-KR') + '억');
 // b: 마감된 일봉, p: 지금 가격, v: 24시간 거래대금, rate: 오늘 등락률, btc7: 비트코인 7일 수익률
 function pickWhy(b, p, v, rate, btc7) {
   const c = b.c, n = c.length;
@@ -2896,11 +2933,11 @@ async function loadPicks(force) {
       } catch { if (++bad > 5) throw new Error('relay'); }
     }
     low.sort((a, b) => b.star - a.star || (a.star ? b.n - a.n : 0) || a.rsi - b.rsi);
-    LOW.items = low.slice(0, LOW_MAX).map(x => x.code);
+    LOW.items = low.map(x => x.code);
     LOW.why = Object.fromEntries(low.map(x => [x.code, x.tags]));
     LOW.note = LOW.items.length ? '' : `지금은 일봉 RSI ${LOW_RSI} 이하인 코인이 없어요. (${ok.length}개 확인)`;
     trd.sort((a, b) => a.d - b.d || b.v - a.v);
-    TRD.items = trd.slice(0, LOW_MAX).map(x => x.code);
+    TRD.items = trd.map(x => x.code);
     TRD.why = Object.fromEntries(trd.map(x => [x.code, x.tags]));
     TRD.line = Object.fromEntries(trd.map(x => [x.code, x.line]));
     TRD.note = TRD.items.length ? '' : `지금은 조건에 맞는 코인이 없어요. (${ok.length}개 확인)`;
@@ -2924,7 +2961,8 @@ function pkRender() {
 function pickBadge(code) {
   const w = state.fi === TRD_FI ? TRD.why[code] : state.fi === LOW_FI ? LOW.why[code] : state.fi === PICK_FI ? PK.why[code] : null;
   if (!w) return '';
-  return w.map(([t, c]) => `<i class="bd ${c}">${t}</i>`).join('');
+  const cap = capOf(code);
+  return w.map(([t, c]) => `<i class="bd ${c}">${t}</i>`).join('') + (cap ? `<i class="bd cap">시총 ${fmtCap(cap)}</i>` : '');
 }
 setTimeout(loadPicks, 3000);
 setInterval(() => { if (!$('vWatch').hidden) loadPicks(); }, 60000);
@@ -2934,6 +2972,7 @@ $('optPick').addEventListener('change', () => {
   store.set('pickOn', $('optPick').checked ? '1' : '0');
   if (!pickOn() && state.fi === PICK_FI) selectFolder(LOW_FI); else renderFolders();
 });
+for (const id of ['lowNote', 'trdNote', 'pickNote']) $(id).addEventListener('click', () => $(id).classList.toggle('open'));
 
 // ---------- 자동 폴더(저점공략·추세돌파·주목)의 코인을 내 폴더에 담기 ----------
 const favIn = code => state.folders.some(f => f.items.includes(code));
@@ -4162,7 +4201,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 53';
+$('ver').textContent = '버전 54';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
