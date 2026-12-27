@@ -2968,10 +2968,10 @@ setInterval(() => { if (document.visibilityState === 'visible') loadSupply(); },
 // ---------- '주목' 폴더: 업비트에서 지금 눈에 띄게 움직이는 코인을 조건으로 자동으로 모음 ----------
 // 추천이 아님: 2026년 1~12월 업비트 일봉으로 재 보니 이 조건에 맞은 코인은 7일 뒤 성적이 같은 날 평균보다 나빴음
 var TRD = { items: [], why: {}, line: {}, note: '' }; // '추세돌파' 폴더
-// 자동 폴더 거르기: cap 최소 시총(원), fl 유통 80% 이상만, cau 업비트 주의 종목 빼기
+// 자동 폴더 거르기: cap 최소 시총(원, 음수면 그 금액 이하만), fl 유통 80% 이상만, cau 업비트 주의 종목 빼기
 var PF = { cap: 0, fl: 0, cau: 0 };
 try { Object.assign(PF, JSON.parse(store.get('pkFilter', '{}'))); } catch {}
-const PF_CAPS = [[0, '시총 전체'], [5e11, '5천억↑'], [3e12, '3조↑']];
+const PF_CAPS = [[0, '시총 전체'], [-1e11, '1천억↓'], [5e11, '5천억↑'], [3e12, '3조↑']];
 var trdS = null, trdM = null; // 차트에 그리는 하락 추세선
 var LOW = { items: [], why: {}, note: '' }; // '저점공략' 폴더
 var PK = { items: [], why: {}, at: 0, busy: false, note: '' };
@@ -2987,7 +2987,7 @@ const pkRaw = () => (state.fi === TRD_FI ? TRD : state.fi === LOW_FI ? LOW : PK)
 function pkPass(o) {
   if (!o) return [];
   return o.items.filter(c => {
-    if (PF.cap && !(capOf(c) >= PF.cap)) return false;
+    if (PF.cap) { const m = capOf(c); if (m == null || (PF.cap > 0 ? m < PF.cap : m > -PF.cap)) return false; } // 시총을 모르는 코인은 뺌
     if (PF.fl) { const s = SUP && supOf(c); if (!s || s[0] / s[1] < 0.8) return false; }
     return !(PF.cau && FLAG && FLAG.map[c]);
   }).slice(0, LOW_MAX);
@@ -4584,7 +4584,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 58';
+$('ver').textContent = '버전 59';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
