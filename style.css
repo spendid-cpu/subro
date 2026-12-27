@@ -455,3 +455,23 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 #mFit{color:var(--acc)}
 /* 두 손가락·두 번 두드리기로 앱 화면 전체가 확대되지 않게(차트 확대는 차트가 따로 처리) */
 html,body{touch-action:pan-x pan-y}
+/* 주목 폴더 */
+.picknote{flex:none;margin:0 12px 6px;padding:7px 10px;font-size:12px;line-height:1.45;color:var(--mut);background:var(--panel);border-radius:8px}
+.picknote b{color:var(--ink)}
+.empty .pickonly{display:none}
+.empty.pklist .pickonly{display:block;color:var(--mut)}
+.empty.pklist .paperonly,.empty.pklist>p:first-child{display:none}
+.bd.hotw{background:rgba(255,138,61,.18);color:#ff9d5c}
+/* 이유 표시는 이름 아래 한 줄로 넓게 */
+#wl.pklist .row{grid-template-rows:auto auto auto;row-gap:0}
+#wl.pklist .row>.nm{display:contents}
+#wl.pklist .row>.nm>*{grid-column:2;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#wl.pklist .row>.nm>.bdg{grid-column:2 / -1;grid-row:3;margin-top:5px}
+#wl.pklist .row>:not(.nm){grid-row:1 / 3}
+#wl.pklist .row>.px{grid-column:-2 / -1}
+#wl.pklist .row>.nm>b{grid-row:1;align-self:end}
+#wl.pklist .row>.nm>small{grid-row:2;align-self:start}
+#wl.pklist .row>.avatar,#wl.pklist .row>:first-child{grid-column:1}
+#wl.pklist .row>.spark{grid-column:3}
+#wl.pklist .row>.px{grid-column:4}
+#wl.pklist.nospark .row>.px{grid-column:3}
