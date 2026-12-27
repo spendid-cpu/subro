@@ -555,3 +555,8 @@ html,body{touch-action:pan-x pan-y}
 #lowNote:not(.open),#trdNote:not(.open),#pickNote:not(.open){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;padding-bottom:0;border-bottom:7px solid var(--panel)}
 #lowNote[hidden],#trdNote[hidden],#pickNote[hidden]{display:none!important}
 #lowNote,#trdNote,#pickNote{cursor:pointer}
+.folders .addf{border-style:dashed;color:var(--mut);padding:6px 12px}
+.askx{margin-right:auto;color:#ff8088}
+.favlist button.favnew{display:block;text-align:center;border-style:dashed;color:var(--acc);font-weight:600;font-size:14px}
+.favlist{max-height:60dvh;overflow-y:auto}
+.dlg.ask,.dlg.small{height:fit-content}

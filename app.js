@@ -37,16 +37,13 @@ const tfButtons = () => TF.filter(t => tfShown().includes(t.id) || t.id === stat
   + '<button class="tfedit" data-tfedit="1" aria-label="보일 간격 고르기"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>';
 const UP = '#f0454f', DOWN = '#3d7fff';
 const CODE_RE = /^(KRW-[A-Z0-9]+|BN:[A-Z0-9]+)$/;
-const MAX_FOLDERS = 5;
-const FOLDER_COLORS = ['#f0454f', '#2ecc71', '#ffc93c', '#3dd6ff', '#ff7eb6'];
-// 처음 쓰는 사람에게 미리 채워 두는 추천 폴더
-const DEFAULT_FOLDERS = [
-  { name: '주력', items: ['KRW-BTC', 'KRW-ETH', 'KRW-XRP', 'BN:BTCUSDT', 'BN:ETHUSDT', 'BN:SOLUSDT'] },
-  { name: '업비트', items: ['KRW-BTC', 'KRW-ETH', 'KRW-XRP', 'KRW-SOL', 'KRW-DOGE'] },
-  { name: '선물', items: ['BN:BTCUSDT', 'BN:ETHUSDT', 'BN:SOLUSDT', 'BN:XRPUSDT', 'BN:DOGEUSDT'] },
-  { name: '단타', items: [] },
-  { name: '관찰', items: [] },
-];
+const MAX_FOLDERS = 20;
+const FOLDER_COLORS = ['#f0454f', '#2ecc71', '#ffc93c', '#3dd6ff', '#ff7eb6', '#ff9f43', '#a3e635', '#8c9eff'];
+const fColor = i => FOLDER_COLORS[i % FOLDER_COLORS.length];
+// 처음엔 폴더 하나만. 나머지는 사용자가 추가
+const DEFAULT_FOLDERS = [{ name: '주력', items: ['KRW-BTC', 'KRW-ETH', 'KRW-XRP', 'BN:BTCUSDT', 'BN:ETHUSDT', 'BN:SOLUSDT'] }];
+// 예전 버전이 미리 만들어 두던 폴더(손대지 않았으면 정리)
+const OLD_FOLDERS = { 업비트: 'KRW-BTC,KRW-ETH,KRW-XRP,KRW-SOL,KRW-DOGE', 선물: 'BN:BTCUSDT,BN:ETHUSDT,BN:SOLUSDT,BN:XRPUSDT,BN:DOGEUSDT', 단타: '', 관찰: '' };
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -58,21 +55,27 @@ const store = {
 };
 const cleanList = v => (Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string' && CODE_RE.test(x)))] : []);
 function loadFolders() {
+  let fs = null;
   try {
     const v = JSON.parse(store.get('folders', 'null'));
-    if (Array.isArray(v) && v.length) {
-      return DEFAULT_FOLDERS.map((d, i) => ({
-        name: typeof v[i]?.name === 'string' && v[i].name.trim() ? v[i].name.trim().slice(0, 12) : d.name,
-        items: v[i] ? cleanList(v[i].items) : [],
-      }));
-    }
+    if (Array.isArray(v) && v.length) fs = v.slice(0, MAX_FOLDERS).map((f, i) => ({ name: typeof f?.name === 'string' && f.name.trim() ? f.name.trim().slice(0, 12) : i ? '폴더 ' + (i + 1) : '주력', items: cleanList(f?.items) }));
   } catch {}
-  // 예전 버전의 관심종목 하나짜리 목록이 있으면 첫 폴더로 옮김
-  const fs = DEFAULT_FOLDERS.map(d => ({ name: d.name, items: d.items.slice() }));
-  try {
-    const old = JSON.parse(store.get('favs', 'null'));
-    if (Array.isArray(old)) fs[0].items = cleanList(old);
-  } catch {}
+  if (!fs) {
+    fs = DEFAULT_FOLDERS.map(d => ({ name: d.name, items: d.items.slice() }));
+    // 예전 버전의 관심종목 하나짜리 목록이 있으면 첫 폴더로 옮김
+    try { const old = JSON.parse(store.get('favs', 'null')); if (Array.isArray(old)) fs[0].items = cleanList(old); } catch {}
+  }
+  // 한 번만: 손대지 않은 예전 기본 폴더를 지우고, 직접 바꾼 폴더는 그대로 둠. 자동 폴더 번호도 5~8 → 105~108
+  if (store.get('foldV', '') !== '2') {
+    const keep = fs.map((f, i) => i === 0 || OLD_FOLDERS[f.name] === undefined || OLD_FOLDERS[f.name] !== f.items.join());
+    const to = i => (keep[i] ? keep.slice(0, i).filter(Boolean).length : 0);
+    const cur = +store.get('folder', '0') || 0;
+    store.set('folder', String(cur >= 5 && cur <= 8 ? cur + 100 : to(cur)));
+    store.set('favTo', String(to(+store.get('favTo', '0') || 0)));
+    fs = fs.filter((f, i) => keep[i]);
+    store.set('folders', JSON.stringify(fs));
+    store.set('foldV', '2');
+  }
   return fs;
 }
 async function getJSON(url) {
@@ -132,7 +135,7 @@ const state = {
   market: CODE_RE.test(store.get('market', '')) ? store.get('market', '') : 'KRW-BTC',
   tf: TF.find(t => t.id === store.get('tf', '15m')) || TF.find(t => t.id === '15m'),
   folders: loadFolders(),
-  fi: store.get('folder', '0') === '6' && store.get('pickOn', '0') !== '1' ? 7 : ['5', '6', '7', '8'].includes(store.get('folder', '0')) ? +store.get('folder', '0') : Math.min(MAX_FOLDERS - 1, Math.max(0, +store.get('folder', '0') || 0)),
+  fi: 0,
   editing: false,
   searchEx: 'upbit',
   candles: [],          // 오래된 것 → 최신 순. time은 차트용(한국 시간으로 민 값)
@@ -142,11 +145,15 @@ const state = {
   noMore: false,
   seq: 0,               // 종목·간격을 바꿀 때마다 늘려 늦게 온 응답을 버림
 };
-// 5번은 '가상매매' 폴더: 가상 포지션·주문이 있는 종목이 자동으로 모임(직접 편집 안 됨)
-const PICK_FI = 6, LOW_FI = 7, TRD_FI = 8;
+// 105번은 '가상매매' 폴더: 가상 포지션·주문이 있는 종목이 자동으로 모임(직접 편집 안 됨)
+const AUTO_FI = 100, PAPER_FI = 105, PICK_FI = 106, LOW_FI = 107, TRD_FI = 108; // 100부터는 자동 폴더(내 폴더는 0~19)
 const pickOn = () => store.get('pickOn', '0') === '1';
-// 6번은 '주목' 폴더: 조건에 맞는 코인이 자동으로 모임
-const folder = () => (state.fi === TRD_FI ? { name: '추세돌파', items: pkPass(TRD), paper: true, pick: true } : state.fi === LOW_FI ? { name: '저점공략', items: pkPass(LOW), paper: true, pick: true } : state.fi === PICK_FI ? { name: '주목', items: pkPass(PK), paper: true, pick: true } : state.fi === 5 ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
+{
+  const f = +store.get('folder', '0') || 0;
+  state.fi = f === PICK_FI && !pickOn() ? LOW_FI : [PAPER_FI, PICK_FI, LOW_FI, TRD_FI].includes(f) || state.folders[f] ? f : 0;
+}
+// 106번은 '주목' 폴더: 조건에 맞는 코인이 자동으로 모임
+const folder = () => (state.fi === TRD_FI ? { name: '추세돌파', items: pkPass(TRD), paper: true, pick: true } : state.fi === LOW_FI ? { name: '저점공략', items: pkPass(LOW), paper: true, pick: true } : state.fi === PICK_FI ? { name: '주목', items: pkPass(PK), paper: true, pick: true } : state.fi === PAPER_FI ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
 const favs = () => folder().items;
 // 별을 누르면 담길 폴더. 자동 폴더(주목·가상매매)를 보고 있으면 첫 번째 폴더
 // 자동 폴더에서 별을 누르면 마지막으로 담았던 내 폴더로
@@ -308,7 +315,8 @@ const exBadge = code => (exOf(code) === 'binance' ? '<span class="exb bn">선물
 
 // ---------- 확인·입력 창 ----------
 // confirm()·prompt() 대신 쓰는 창. 결과를 Promise로 돌려줌
-function ask({ title, text = '', ok = '확인', danger = false, input = null }) {
+const ASK_EXTRA = Symbol('extra');
+function ask({ title, text = '', ok = '확인', danger = false, input = null, extra = '', hint = '' }) {
   return new Promise(resolve => {
     const d = $('askDlg');
     $('askTitle').textContent = title;
@@ -322,6 +330,9 @@ function ask({ title, text = '', ok = '확인', danger = false, input = null }) 
     okb.classList.toggle('danger', danger);
     const finish = v => { d.close(); resolve(v); };
     okb.onclick = e => { e.preventDefault(); finish(input != null ? inp.value : true); };
+    $('askExtra').hidden = !extra; $('askExtra').textContent = extra;
+    $('askExtra').onclick = e => { e.preventDefault(); finish(ASK_EXTRA); };
+    inp.placeholder = hint;
     $('askCancel').onclick = e => { e.preventDefault(); finish(null); };
     d.oncancel = e => { e.preventDefault(); finish(null); };
     d.showModal();
@@ -382,15 +393,16 @@ $('back').addEventListener('click', () => { location.hash = 'watch'; });
 
 // ---------- 폴더 ----------
 function renderFolders() {
-  $('folders').innerHTML = `<button role="tab" data-fi="7" aria-selected="${state.fi === LOW_FI}" style="--fc:#7fb2ff"><span class="flag" aria-hidden="true"></span>저점공략<small>${pkPass(LOW).length}</small></button><button role="tab" data-fi="8" aria-selected="${state.fi === TRD_FI}" style="--fc:#5fe0ba"><span class="flag" aria-hidden="true"></span>추세돌파<small>${pkPass(TRD).length}</small></button>` + (!pickOn() ? '' : `<button role="tab" data-fi="6" aria-selected="${state.fi === PICK_FI}" style="--fc:#7cfc00"><span class="flag" aria-hidden="true"></span>주목<small>${pkPass(PK).length}</small></button>`) + state.folders.map((f, i) => `
-    <button role="tab" data-fi="${i}" aria-selected="${i === state.fi}" style="--fc:${FOLDER_COLORS[i]}">
+  $('folders').innerHTML = `<button role="tab" data-fi="${LOW_FI}" aria-selected="${state.fi === LOW_FI}" style="--fc:#7fb2ff"><span class="flag" aria-hidden="true"></span>저점공략<small>${pkPass(LOW).length}</small></button><button role="tab" data-fi="${TRD_FI}" aria-selected="${state.fi === TRD_FI}" style="--fc:#5fe0ba"><span class="flag" aria-hidden="true"></span>추세돌파<small>${pkPass(TRD).length}</small></button>` + (!pickOn() ? '' : `<button role="tab" data-fi="${PICK_FI}" aria-selected="${state.fi === PICK_FI}" style="--fc:#7cfc00"><span class="flag" aria-hidden="true"></span>주목<small>${pkPass(PK).length}</small></button>`) + state.folders.map((f, i) => `
+    <button role="tab" data-fi="${i}" aria-selected="${i === state.fi}" style="--fc:${fColor(i)}">
       <span class="flag" aria-hidden="true"></span>${esc(f.name)}<small>${f.items.length}</small>
     </button>`).join('') + `
-    <button role="tab" data-fi="5" aria-selected="${state.fi === 5}" style="--fc:#b388ff" class="ftab-paper">
+    <button id="addF" class="addf" aria-label="폴더 추가">+ 폴더</button>
+    <button role="tab" data-fi="${PAPER_FI}" aria-selected="${state.fi === PAPER_FI}" style="--fc:#b388ff" class="ftab-paper">
       <span class="flag" aria-hidden="true"></span>가상매매<small>${paperCodes().length}</small>
     </button>`;
-  $('renameF').hidden = state.fi >= 5;
-  $('renameF').setAttribute('aria-label', `'${folder().name}' 폴더 이름 바꾸기`);
+  $('renameF').hidden = state.fi >= AUTO_FI;
+  $('renameF').setAttribute('aria-label', `'${folder().name}' 폴더 이름 바꾸기·삭제`);
 }
 function selectFolder(i) {
   if (i === state.fi) return;
@@ -406,17 +418,50 @@ function selectFolder(i) {
   if (i >= PICK_FI) loadPicks(true);
 }
 async function renameFolder(i = state.fi) {
-  if (i >= 5) return;
-  const v = await ask({ title: '폴더 이름 바꾸기', input: state.folders[i].name, ok: '저장' });
+  const f = state.folders[i];
+  if (!f) return;
+  const v = await ask({ title: '폴더 이름 바꾸기', input: f.name, ok: '저장', extra: state.folders.length > 1 ? '폴더 삭제' : '' });
+  if (v === ASK_EXTRA) { deleteFolder(i); return; }
   if (v == null) return;
   const name = v.trim().slice(0, 12);
   if (!name) return;
-  state.folders[i].name = name;
+  f.name = name;
   saveFolders();
   renderWatch();
   renderStar();
 }
-$('folders').addEventListener('click', e => {
+async function deleteFolder(i) {
+  const f = state.folders[i];
+  if (!f || state.folders.length < 2) return;
+  const ok = await ask({ title: `'${f.name}' 폴더를 삭제할까요?`, text: f.items.length ? `안에 있는 ${f.items.length}개 종목도 이 폴더에서 사라져요.` : '비어 있는 폴더예요.', ok: '삭제', danger: true });
+  if (!ok) return;
+  const to = favTo();
+  state.folders.splice(i, 1);
+  store.set('favTo', String(to === i ? 0 : to > i ? to - 1 : to));
+  favUndo = null;
+  if (state.fi < AUTO_FI) state.fi = state.fi === i ? Math.max(0, i - 1) : state.fi > i ? state.fi - 1 : state.fi;
+  store.set('folder', String(state.fi));
+  state.editing = false;
+  saveFolders();
+  renderWatch(); renderStar(); resubscribe(); loadTickers(favs());
+  showToast(`'${f.name}' 폴더를 삭제했어요`, 2000);
+}
+// 새 폴더를 만들고 번호를 돌려줌(취소하면 -1)
+async function addFolder() {
+  if (state.folders.length >= MAX_FOLDERS) { showToast(`폴더는 ${MAX_FOLDERS}개까지 만들 수 있어요`, 2500); return -1; }
+  const v = await ask({ title: '새 폴더', input: '', hint: '폴더 이름', ok: '만들기' });
+  const name = v == null ? '' : v.trim().slice(0, 12);
+  if (!name) return -1;
+  state.folders.push({ name, items: [] });
+  saveFolders();
+  return state.folders.length - 1;
+}
+$('folders').addEventListener('click', async e => {
+  if (e.target.closest('#addF')) {
+    const i = await addFolder();
+    if (i >= 0) { selectFolder(i); $('folders').querySelector(`[data-fi="${i}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest' }); }
+    return;
+  }
   const b = e.target.closest('button[data-fi]');
   if (!b || pressFired) return;
   selectFolder(+b.dataset.fi);
@@ -3013,8 +3058,8 @@ function favList() {
   const one = favCodes.length === 1;
   $('favList').innerHTML = state.folders.map((f, i) => {
     const on = one && f.items.includes(favCodes[0]);
-    return `<button data-favfi="${i}" ${one ? `aria-pressed="${on}"` : ''} style="--fc:${FOLDER_COLORS[i]}"><span class="flag" aria-hidden="true"></span><b>${esc(f.name)}</b><small>${f.items.length}개</small><em>${on ? '✓ 담김' : '담기'}</em></button>`;
-  }).join('');
+    return `<button data-favfi="${i}" ${one ? `aria-pressed="${on}"` : ''} style="--fc:${fColor(i)}"><span class="flag" aria-hidden="true"></span><b>${esc(f.name)}</b><small>${f.items.length}개</small><em>${on ? '✓ 담김' : '담기'}</em></button>`;
+  }).join('') + '<button data-favnew class="favnew">+ 새 폴더 만들어 담기</button>';
 }
 $('wl').addEventListener('click', e => {
   const b = e.target.closest('[data-fav]');
@@ -3031,11 +3076,12 @@ $('favUndo').addEventListener('click', () => {
   f.items = f.items.filter(c => !favUndo.add.includes(c));
   favUndo = null; favSaved(); favBar('되돌렸어요', {});
 });
-$('favDlg').addEventListener('click', e => {
+$('favDlg').addEventListener('click', async e => {
   if (e.target === $('favDlg') || e.target.closest('[data-favclose]')) { $('favDlg').close(); return; }
-  const b = e.target.closest('[data-favfi]');
-  if (!b) return;
-  const i = +b.dataset.favfi;
+  const b = e.target.closest('[data-favfi]'), nw = e.target.closest('[data-favnew]');
+  if (!b && !nw) return;
+  const i = nw ? await addFolder() : +b.dataset.favfi;
+  if (i < 0) return;
   if (favCodes.length > 1) { $('favDlg').close(); favAdd(favCodes, i); return; }
   if (favMoving && favUndo) {
     $('favDlg').close();
@@ -4134,7 +4180,6 @@ $('pbShort').addEventListener('click', () => openPaper(-1));
 $('pbInfo').addEventListener('click', () => { openPaper(); pf.tab = P.pos[state.market] || P.orders.some(o => o.code === state.market) ? 'order' : 'acct'; renderPaper(); });
 
 // 관심종목의 '가상매매' 폴더(포지션·주문이 있는 종목이 자동으로 모임)
-const PAPER_FI = 5;
 
 
 // ---------- 원위치: 확대·이동·세로 늘리기를 한 번에 되돌림 ----------
@@ -4201,7 +4246,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 54';
+$('ver').textContent = '버전 55';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

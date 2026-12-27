@@ -35,7 +35,7 @@
   </div>
   <div class="frow">
     <div id="folders" class="folders" role="tablist" aria-label="관심종목 폴더"></div>
-    <button id="renameF" class="ghost icon" aria-label="폴더 이름 바꾸기">
+    <button id="renameF" class="ghost icon" aria-label="폴더 이름 바꾸기·삭제">
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
     </button>
   </div>
@@ -264,6 +264,7 @@
     <p id="askText"></p>
     <input id="askInput" type="text" maxlength="12" autocomplete="off" aria-label="이름" hidden>
     <div class="askbtns">
+      <button id="askExtra" type="button" class="ghost askx" hidden></button>
       <button id="askCancel" class="ghost">취소</button>
       <button id="askOk" class="solid">확인</button>
     </div>
