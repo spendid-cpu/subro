@@ -149,7 +149,9 @@ const pickOn = () => store.get('pickOn', '0') === '1';
 const folder = () => (state.fi === TRD_FI ? { name: '추세돌파', items: TRD ? TRD.items : [], paper: true, pick: true } : state.fi === LOW_FI ? { name: '저점공략', items: LOW ? LOW.items : [], paper: true, pick: true } : state.fi === PICK_FI ? { name: '주목', items: PK ? PK.items : [], paper: true, pick: true } : state.fi === 5 ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
 const favs = () => folder().items;
 // 별을 누르면 담길 폴더. 자동 폴더(주목·가상매매)를 보고 있으면 첫 번째 폴더
-const starFolder = () => (folder().paper ? state.folders[0] : folder());
+// 자동 폴더에서 별을 누르면 마지막으로 담았던 내 폴더로
+const favTo = () => { const i = +store.get('favTo', '0'); return state.folders[i] ? i : 0; };
+const starFolder = () => (folder().paper ? state.folders[favTo()] : folder());
 const allFavs = () => [...new Set(state.folders.flatMap(f => f.items))];
 const saveFolders = () => store.set('folders', JSON.stringify(state.folders));
 
@@ -492,6 +494,8 @@ function renderWatch() {
   $('pickNote').hidden = state.fi !== PICK_FI || n === 0;
   $('lowNote').hidden = state.fi !== LOW_FI || n === 0;
   $('trdNote').hidden = state.fi !== TRD_FI || n === 0;
+  $('favAll').hidden = !folder().pick || n === 0;
+  $('favAll').textContent = `☆ ${n}개 모두 내 폴더에 담기`;
   $('wl').classList.toggle('paper', !!folder().paper);
   $('wl').classList.toggle('pklist', !!folder().pick);
   $('edit').textContent = state.editing ? '완료' : '편집';
@@ -516,7 +520,7 @@ function renderWatch() {
           ${avatar(code)}
           ${nameCell(code)}
           ${state.editing ? '' : sparkCell(code) + priceCell(code)}
-        </button>${right}
+        </button>${folder().pick ? favBtn(code) : ''}${right}
       </div>
     </li>`;
   }).join('');
@@ -2073,7 +2077,7 @@ let toastT = null;
 const TOAST_HOME = $('toast').parentElement;
 function showToast(text, ms) {
   // 창(주문 창 등)이 열려 있으면 그 위에 보이도록 창 안으로 옮김
-  const host = [...document.querySelectorAll('dialog[open]')].pop() || TOAST_HOME;
+  const host = [...document.querySelectorAll('dialog[open]')].pop() || ($('vWatch').hidden ? TOAST_HOME : $('vWatch'));
   if ($('toast').parentElement !== host) host.appendChild($('toast'));
   $('toast').textContent = text;
   $('toast').hidden = false;
@@ -2929,6 +2933,82 @@ $('optPick').checked = pickOn();
 $('optPick').addEventListener('change', () => {
   store.set('pickOn', $('optPick').checked ? '1' : '0');
   if (!pickOn() && state.fi === PICK_FI) selectFolder(LOW_FI); else renderFolders();
+});
+
+// ---------- 자동 폴더(저점공략·추세돌파·주목)의 코인을 내 폴더에 담기 ----------
+const favIn = code => state.folders.some(f => f.items.includes(code));
+const STAR_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+function favBtn(code) {
+  const on = favIn(code);
+  return `<button class="star rowstar" data-fav="${esc(code)}" aria-pressed="${on}" aria-label="${esc(labelOf(code))} ${on ? '담은 폴더 바꾸기' : '내 폴더에 담기'}">${STAR_SVG}</button>`;
+}
+let favCodes = [], favUndo = null, favT = null, favMoving = false; // favMoving: 방금 담은 것을 다른 폴더로 옮기는 중
+function favSaved() {
+  saveFolders(); renderWatch(); renderStar(); resubscribe();
+}
+// 화면 아래 안내: 되돌리기·폴더 바꾸기
+function favBar(text, acts) {
+  $('favMsg').textContent = text;
+  $('favUndo').hidden = !acts.undo; $('favMove').hidden = !acts.move;
+  $('favBar').hidden = false;
+  clearTimeout(favT); favT = setTimeout(() => { $('favBar').hidden = true; }, 6000);
+}
+function favAdd(codes, fi) {
+  const f = state.folders[fi], add = codes.filter(c => !f.items.includes(c));
+  store.set('favTo', String(fi));
+  if (!add.length) { favUndo = null; favSaved(); favBar(`이미 '${f.name}'에 다 들어 있어요`, {}); return; }
+  favUndo = { fi, add };
+  favCodes = codes;
+  f.items.push(...add);
+  favSaved(); loadTickers(add);
+  favBar(add.length === 1 ? `${labelOf(add[0])} → '${f.name}'에 담았어요` : `${add.length}개를 '${f.name}'에 담았어요`, { undo: true, move: add.length === 1 });
+}
+function favOpen(codes, moving = false) {
+  favCodes = codes; favMoving = moving;
+  $('favBar').hidden = true;
+  $('favTitle').textContent = codes.length === 1 ? `${labelOf(codes[0])} ${moving ? '옮길' : '담을'} 폴더` : `${codes.length}개 담을 폴더`;
+  favList();
+  if (!$('favDlg').open) $('favDlg').showModal();
+}
+function favList() {
+  const one = favCodes.length === 1;
+  $('favList').innerHTML = state.folders.map((f, i) => {
+    const on = one && f.items.includes(favCodes[0]);
+    return `<button data-favfi="${i}" ${one ? `aria-pressed="${on}"` : ''} style="--fc:${FOLDER_COLORS[i]}"><span class="flag" aria-hidden="true"></span><b>${esc(f.name)}</b><small>${f.items.length}개</small><em>${on ? '✓ 담김' : '담기'}</em></button>`;
+  }).join('');
+}
+$('wl').addEventListener('click', e => {
+  const b = e.target.closest('[data-fav]');
+  if (!b) return;
+  if (G.suppress) { G.suppress = false; return; }
+  const code = b.dataset.fav;
+  if (favIn(code)) favOpen([code]); else favAdd([code], favTo());
+});
+$('favAll').addEventListener('click', () => favOpen([...favs()]));
+$('favMove').addEventListener('click', () => favOpen(favCodes, !!favUndo));
+$('favUndo').addEventListener('click', () => {
+  if (!favUndo) return;
+  const f = state.folders[favUndo.fi];
+  f.items = f.items.filter(c => !favUndo.add.includes(c));
+  favUndo = null; favSaved(); favBar('되돌렸어요', {});
+});
+$('favDlg').addEventListener('click', e => {
+  if (e.target === $('favDlg') || e.target.closest('[data-favclose]')) { $('favDlg').close(); return; }
+  const b = e.target.closest('[data-favfi]');
+  if (!b) return;
+  const i = +b.dataset.favfi;
+  if (favCodes.length > 1) { $('favDlg').close(); favAdd(favCodes, i); return; }
+  if (favMoving && favUndo) {
+    $('favDlg').close();
+    if (i === favUndo.fi) return;
+    const from = state.folders[favUndo.fi];
+    from.items = from.items.filter(c => !favUndo.add.includes(c));
+    favAdd(favCodes, i);
+    return;
+  }
+  const it = state.folders[i].items, k = it.indexOf(favCodes[0]);
+  if (k >= 0) it.splice(k, 1); else { it.push(favCodes[0]); store.set('favTo', String(i)); loadTickers(favCodes); }
+  favSaved(); favList();
 });
 // ---------- 여러 차트: 종목마다 차트를 위아래로 쌓아 보기 ----------
 // 시간축과 십자선만 맞추고, 가격축·지표는 차트마다 따로(가격대가 달라도 각자 자동으로 맞춤)
@@ -4082,7 +4162,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 52';
+$('ver').textContent = '버전 53';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

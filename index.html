@@ -42,12 +42,14 @@
   <p id="lowNote" class="picknote" hidden>업비트 일봉 RSI 35 이하를 낮은 순서로 모으고, <b>★ 거래가 붙는데 가격이 버티는 코인</b>(RSI 40까지)을 맨 위에 올렸어요. <b>사라는 뜻은 아니에요.</b> 지난 1년 반 기록에서 30일 뒤 오른 경우는 ★ 25%, 전체 28%였어요.</p>
   <p id="trdNote" class="picknote" hidden>최근 5일 안에 <b>일봉 하락 추세선을 넘었고 MA20 위</b>에 있는 업비트 코인이에요. 일봉 차트를 열면 그 선이 점선으로 보여요. <b>사라는 뜻은 아니에요.</b> 지난 1년 반 기록에서 30일 뒤 오른 경우는 32%, 전체 26%였어요.</p>
   <p id="pickNote" class="picknote" hidden>업비트에서 지금 눈에 띄게 움직이는 코인이에요. <b>사라는 뜻이 아니에요.</b> 유의 종목은 뺐어요. 지난 1년 기록에서는 이런 코인이 7일 뒤 평균보다 덜 올랐어요.</p>
+  <button id="favAll" class="favall" hidden></button>
   <div class="wlhead" id="wlhead"><span class="c-name">종목</span><span class="c-spark">흐름</span><span class="c-px">현재가 · 전일 대비<small>거래대금 · 김프/펀딩</small></span></div>
   <p id="gestureTip" class="tip" hidden>
     <span>길게 눌러 끌면 순서가 바뀌고, 왼쪽으로 밀면 삭제할 수 있어요.</span>
     <button id="tipClose" class="ghost" aria-label="안내 닫기">알겠어요</button>
   </p>
   <ul id="wl" class="wl"></ul>
+  <div id="favBar" class="favbar" role="status" hidden><span id="favMsg"></span><button id="favMove" class="ghost">다른 폴더</button><button id="favUndo" class="ghost">되돌리기</button></div>
   <div id="empty" class="empty" hidden>
     <p>'<span id="emptyName"></span>' 폴더가 비어 있어요.</p>
     <p class="paperonly">차트 아래 <b>롱</b>·<b>숏</b> 버튼으로 가상매매를 시작하면 여기에 모여요.</p>
@@ -138,6 +140,10 @@
   <p class="mhint">휠: 위아래 스크롤 · Ctrl+휠(맥은 ⌘+휠): 확대·축소 · 좌우로 끌면 모든 차트가 함께 움직여요</p>
 </section>
 
+<dialog id="favDlg" class="dlg flagdlg" aria-labelledby="favTitle">
+  <div class="dlghead"><h2 id="favTitle"></h2><button class="ghost" data-favclose>닫기</button></div>
+  <div id="favList" class="favlist"></div>
+</dialog>
 <dialog id="flagDlg" class="dlg flagdlg" aria-labelledby="flagTitle">
   <div class="dlghead"><b id="flagTitle"></b><button class="close" data-flagclose="1">닫기</button></div>
   <ul id="flagBody"></ul>
