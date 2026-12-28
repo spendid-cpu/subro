@@ -186,7 +186,7 @@ const monthStart = (t, add = 0) => { const d = new Date(t * 1000); return Date.U
 const nextT = t => (state.tf.id === '1M' ? monthStart(t, 1) : t + state.tf.sec);
 // 주봉은 월요일 0시(UTC, 한국 9시)부터 시작
 const WEEK_OFF = 4 * 86400;
-const bucket = tsSec => state.tf.id === '1M' ? monthStart(tsSec) : state.tf.sec === 604800 ? Math.floor((tsSec - WEEK_OFF) / 604800) * 604800 + WEEK_OFF : Math.floor((tsSec + shift()) / state.tf.sec) * state.tf.sec;
+const bucket = tsSec => state.tf.id === '1M' ? monthStart(tsSec) : state.tf.sec === 604800 ? Math.floor((tsSec - WEEK_OFF) / 604800) * 604800 + WEEK_OFF : Math.floor(tsSec / state.tf.sec) * state.tf.sec + shift(); // 거래소 봉은 UTC 기준으로 나뉨(4시간봉은 한국 1·5·9·13시). 9시간을 먼저 더하고 나누면 4시간봉이 어긋나 체결이 버려짐
 
 // ---------- 거래소 어댑터 ----------
 // 캔들은 { t: 실제 UTC 초, open, high, low, close, volume }, 시세는 state.tickers와 같은 모양으로 돌려줌
@@ -204,7 +204,7 @@ const EX = {
     },
     // 시세는 REST 대신 웹소켓 스냅샷으로 한 번에 받음
     tickers: codes => upbitSnapshot(codes),
-    norm: t => ({ code: t.code || t.market, price: t.trade_price, change: t.signed_change_price, rate: t.signed_change_rate, high: t.high_price, low: t.low_price, turnover: t.acc_trade_price_24h }),
+    norm: t => ({ code: t.code || t.market, price: t.trade_price, change: t.signed_change_price, rate: t.signed_change_rate, high: t.high_price, low: t.low_price, turnover: t.acc_trade_price_24h, tt: t.trade_timestamp }),
     async candles(code, tf, before, opt) {
       let url = `/candles/${tf.upbit}?market=${encodeURIComponent(code)}&count=200`;
       if (before) url += '&to=' + encodeURIComponent(new Date(before * 1000).toISOString().slice(0, 19) + 'Z');
@@ -1435,7 +1435,7 @@ function buildIndicators() {
     const sp = SPEC[d.id];
     const p = d.pane === 'sub' ? ++pane : 0;
     const sub = p > 0;
-    const fmtOpt = sub ? { priceFormat: { type: 'custom', formatter: sp.own ? sp.fmt : v => fmtP(state.market, v), minMove: 1e-8 } } : {};
+    const fmtOpt = sub ? { priceFormat: { type: 'custom', formatter: sp.own ? sp.fmt : v => (Math.abs(v) < 5e-9 ? '0' : fmtP(state.market, v)), minMove: 1e-8 } } : {};
     if (sp.hist) {
       const s = chart.addSeries(LC.HistogramSeries, { priceLineVisible: false, lastValueVisible: false, ...fmtOpt }, p);
       indSeries.push({ id: d.id, key: sp.hist, series: s, kind: 'hist' });
@@ -2112,6 +2112,30 @@ async function prefetchTfs(code) {
 }
 
 // ---------- 실시간(WebSocket) ----------
+// 호가: 체결이 뜸해도 계속 바뀌어서 차트가 살아 있는지 보여 줌. 차트 화면에서 보고 있는 종목만 받음
+const bookOn = ex => !$('vChart').hidden && exOf(state.market) === ex;
+const book = { code: '', bid: 0, ask: 0, share: 0, t: null };
+function onBook(code, bids, asks) {
+  if (code !== state.market || !bids.length || !asks.length) return;
+  const sum = l => l.slice(0, 5).reduce((s, x) => s + x[1], 0), b = sum(bids), a = sum(asks);
+  Object.assign(book, { code, bid: bids[0][0], ask: asks[0][0], share: b + a ? b / (b + a) : 0.5 });
+  if (!book.t) book.t = setTimeout(() => { book.t = null; renderBook(); }, 200);
+}
+const leftText = s => { const d = Math.floor(s / 86400), p = n => String(n).padStart(2, '0'); return d ? `${d}일 ${Math.floor(s % 86400 / 3600)}시간` : (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + p(Math.floor(s % 3600 / 60)) + ':' + p(Math.floor(s % 60)); };
+const agoText = s => (s < 3 ? '방금' : s < 60 ? Math.floor(s) + '초 전' : s < 3600 ? Math.floor(s / 60) + '분 전' : Math.floor(s / 3600) + '시간 전');
+const setT = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
+function renderBook() {
+  if ($('vChart').hidden) return;
+  const on = book.code === state.market;
+  $('bkIn').hidden = !on;
+  if (on) {
+    setT('bkBid', fmtP(book.code, book.bid)); setT('bkAsk', fmtP(book.code, book.ask));
+    $('bkBar').style.width = (book.share * 100).toFixed(1) + '%';
+  }
+  const now = Date.now() / 1000;
+  setT('barLeft', leftText(Math.max(0, nextT(bucket(now)) - shift() - now)));
+}
+setInterval(renderBook, 1000);
 // 거래소마다 소켓 하나: 지금 폴더의 종목과 보고 있는 종목의 시세, 보고 있는 종목의 체결(업비트) 또는 봉(바이낸스)
 const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : []), ...paperCodes(), ...Object.keys(ALERTS), ...(rowOpt('macro') ? ['BN:BTCUSDT', 'KRW-BTC', 'KRW-USDT'] : []), ...(ex === 'upbit' && rowOpt('kimp') && favs().some(c => exOf(c) === 'upbit') ? ['KRW-USDT'] : [])])].filter(c => exOf(c) === ex);
 const sockets = {
@@ -2121,11 +2145,13 @@ const sockets = {
       { ticket: 'subro-' + Math.random().toString(36).slice(2) },
       { type: 'ticker', codes: watched('upbit') },
       ...(exOf(state.market) === 'upbit' ? [{ type: 'trade', codes: [state.market], is_only_realtime: true }] : []),
+      ...(bookOn('upbit') ? [{ type: 'orderbook', codes: [state.market + '.5'] }] : []),
     ])),
     onMsg(m, S) {
       if (m.timestamp && m.stream_type !== 'SNAPSHOT') lagSample(S, Date.now() - m.timestamp);
       if (m.type === 'ticker') applyTicker(EX.upbit.norm(m));
       else if (m.type === 'trade') onUpbitTrade(m);
+      else if (m.type === 'orderbook') onBook(m.code, m.orderbook_units.map(u => [u.bid_price, u.bid_size]), m.orderbook_units.map(u => [u.ask_price, u.ask_size]));
     },
     // 업비트는 같은 연결에 새 요청을 보내면 구독이 그 내용으로 바뀜
     resub: S => S.hello(S.ws),
@@ -2136,6 +2162,7 @@ const sockets = {
     list() {
       const streams = watched('binance').flatMap(c => [c.slice(3).toLowerCase() + '@ticker', c.slice(3).toLowerCase() + '@kline_1d']);
       if (streams.length && exOf(state.market) === 'binance') streams.push(state.market.slice(3).toLowerCase() + '@kline_' + state.tf.id);
+      if (streams.length && bookOn('binance')) streams.push(state.market.slice(3).toLowerCase() + '@depth5@500ms');
       return [...new Set(streams)];
     },
     url() {
@@ -2158,7 +2185,7 @@ const sockets = {
       else if (d.e === 'kline') {
         if (d.k.i === '1d') setDayO('BN:' + d.s, d.k.t, +d.k.o, +d.k.h, +d.k.l);
         onBinanceKline(d.s, d.k);
-      }
+      } else if (d.e === 'depthUpdate' && d.b && d.a) onBook('BN:' + d.s, d.b.map(x => [+x[0], +x[1]]), d.a.map(x => [+x[0], +x[1]]));
     },
     ping: null,
   },
@@ -2189,6 +2216,9 @@ function connectOne(name) {
     S.tries = 0; S.st = 'live'; S.last = S.raw = Date.now();
     S.hello(S.ws);
     S.streams = S.list ? S.list() : null;
+    // 끊긴 사이의 체결은 다시 오지 않으므로 봉을 새로 받아 빈틈을 채움
+    if (S.drop) { S.drop = false; refill(name); }
+    S.opened = true;
     if (S.ping) S.pingT = setInterval(() => { try { S.ping(S.ws); } catch {} }, 60000);
     renderStatus();
   };
@@ -2203,6 +2233,7 @@ function connectOne(name) {
 }
 function retryOne(name) {
   const S = sockets[name];
+  if (S.opened) S.drop = true;
   clearInterval(S.pingT);
   clearTimeout(S.timer);
   if (!navigator.onLine) { S.st = 'offline'; renderStatus(); return; }
@@ -2211,8 +2242,12 @@ function retryOne(name) {
   renderStatus();
   S.timer = setTimeout(() => connectOne(name), wait);
 }
+function refill(name) {
+  if (exOf(state.market) === name && !$('vChart').hidden && state.candles.length && !state.loading) { state.view = captureView(chart, state.candles); loadCandles(); }
+  if (multiOpen()) mLoadAll(true);
+}
 // 구독 내용이 바뀐 소켓만 다시 연결
-const sigOf = name => (sockets[name].url() || '') + '|' + watched(name).join(',') + '|' + (exOf(state.market) === name ? state.market : '');
+const sigOf = name => (sockets[name].url() || '') + '|' + watched(name).join(',') + '|' + (exOf(state.market) === name ? state.market : '') + (bookOn(name) ? '|book' : '');
 function connect(force) {
   for (const name of Object.keys(sockets)) {
     const S = sockets[name], sig = sigOf(name);
@@ -2263,6 +2298,9 @@ function renderStatus() {
     let t = ST_TEXT[S.st];
     if (S.st === 'live' && S.lag != null && Date.now() - S.last <= 15000) t = (S.lag / 1000).toFixed(S.lag < 1000 ? 2 : 1) + '초';
     else if (S.st === 'live') t = '실시간';
+    // 업비트는 마지막 체결이 언제였는지를 보여 줌(거래가 없어서 안 움직이는 건지 알 수 있게)
+    const tt = state.tickers[state.market]?.tt;
+    if (S.st === 'live' && tt) t = '체결 ' + agoText(Math.max(0, (Date.now() - tt) / 1000));
     mini = `<span class="chip st-${S.st} mini" title="실시간 연결 상태"><i aria-hidden="true"></i><b>${t}</b></span>`;
   }
   if ($('liveMini').innerHTML !== mini) $('liveMini').innerHTML = mini;
@@ -2295,13 +2333,14 @@ document.addEventListener('visibilitychange', () => {
   const dead = Object.values(sockets).some(s => s.url() && (!s.ws || s.ws.readyState > 1));
   if (dead || away > 3000) catchUp(away > 20000);
 });
-// 켜 둔 채로도: 연결은 열려 있는데 75초 넘게 아무것도 안 오면(업비트는 60초마다 PING에 답함) 다시 연결
+// 켜 둔 채로도: 연결은 열려 있는데 75초 넘게 아무것도 안 오면(업비트는 60초마다 PING에 답함) 다시 연결.
+// 차트를 볼 때는 호가가 계속 들어와야 하므로 20초만 조용해도 멈춘 것으로 봄
 setInterval(() => {
   if (document.visibilityState !== 'visible' || !navigator.onLine) return;
   for (const [name, S] of Object.entries(sockets)) {
-    if (S.st === 'live' && S.ws && S.ws.readyState === 1 && Date.now() - (S.raw || 0) > 75000) { S.tries = 0; connectOne(name); }
+    if (S.st === 'live' && S.ws && S.ws.readyState === 1 && Date.now() - (S.raw || 0) > (bookOn(name) && book.code === state.market ? 20000 : 75000)) { S.tries = 0; S.drop = true; connectOne(name); }
   }
-}, 15000);
+}, 5000);
 
 // ---------- 차트 화면 ----------
 function showMsg(text, withRetry) {
@@ -4642,7 +4681,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 62';
+$('ver').textContent = '버전 63';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
