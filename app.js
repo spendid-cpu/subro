@@ -599,7 +599,7 @@ function nameCell(code) {
 }
 
 // 관심종목 정렬: 위쪽 정렬 버튼을 눌러 창에서 고름
-const SORTS = { '': '내가 정한 순서', 'rate-': '많이 오른 순', 'rate+': '많이 내린 순', 'turn-': '거래대금 많은 순', 'cap-': '시총 큰 순', 'cap+': '시총 작은 순', 'trk-': '추적 수익 순', name: '이름 순' };
+const SORTS = { '': '내가 정한 순서', 'rate-': '많이 오른 순', 'rate+': '많이 내린 순', 'turn-': '거래대금 많은 순', 'cap-': '시총 큰 순', 'cap+': '시총 작은 순', 'trk-': '추적 수익 순', 'hold-': '내 수익률 순', name: '이름 순' };
 let wlSort = SORTS[store.get('wlSort', '')] !== undefined ? store.get('wlSort', '') : '';
 const sortName = k => (k === '' && folder().paper ? '기본 순서' : SORTS[k]); // 자동 폴더는 직접 순서를 정할 수 없음
 const usdtKrw = () => state.tickers['KRW-USDT']?.price || 1400;
@@ -616,7 +616,7 @@ function sortedFavs() {
   if (wlSort === 'name') return [...list].sort((x, y) => labelOf(x).localeCompare(labelOf(y)));
   const T = c => state.tickers[c] || {}, dir = wlSort.endsWith('+') ? 1 : -1;
   const val = { rate: c => T(c).rate, turn: c => (T(c).turnover == null ? null : T(c).turnover * (exOf(c) === 'binance' ? usdtKrw() : 1)), // 달러 거래대금은 원화로 바꿔 비교
-     cap: capKrw, trk: trkRate }[wlSort.slice(0, -1)];
+     cap: capKrw, trk: trkRate, hold: holdRate }[wlSort.slice(0, -1)];
   // 값이 없는 종목(시세·시총을 아직 못 받음, 추적 안 함)은 항상 맨 뒤
   const v = new Map(list.map(c => [c, val(c)]));
   return [...list].sort((x, y) => { const a = v.get(x), b = v.get(y); return a == null || b == null ? (a == null) - (b == null) : (a - b) * dir; });
@@ -1088,6 +1088,25 @@ function wilder(vals, n) {
   }
   return out;
 }
+// 슈퍼트렌드(트레이딩뷰 기본 지표와 같은 계산): 고저 중간값 ± ATR×배수. 종가가 반대쪽 선을 넘으면 방향이 바뀜
+function supertrend(cs, n = 10, f = 3) {
+  const N = cs.length, a = atr(cs, n), up = new Array(N).fill(null), dn = new Array(N).fill(null), marks = [];
+  let hi = null, lo = null, dir = -1, was = 0;
+  for (let i = 0; i < N; i++) {
+    if (a[i] == null) continue;
+    const m = (cs[i].high + cs[i].low) / 2, pc = i ? cs[i - 1].close : cs[i].close;
+    let u = m + f * a[i], l = m - f * a[i];
+    if (hi != null && !(u < hi || pc > hi)) u = hi;
+    if (lo != null && !(l > lo || pc < lo)) l = lo;
+    dir = dir < 0 ? (cs[i].close > u ? 1 : -1) : (cs[i].close < l ? -1 : 1);
+    if (was && was !== dir) marks.push({ i, t: dir > 0 ? 'L' : 'S' });
+    was = dir; hi = u; lo = l;
+    if (dir > 0) up[i] = l; else dn[i] = u;
+  }
+  return { up, dn, marks };
+}
+const ST_UP = '#2ecc71', ST_DN = '#ff4fd8';
+const stMarks = (data, cs) => (data.st ? data.st.marks.map(({ i, t }) => (t === 'L' ? { time: cs[i].time, position: 'belowBar', color: ST_UP, shape: 'arrowUp', size: 0.8 } : { time: cs[i].time, position: 'aboveBar', color: ST_DN, shape: 'arrowDown', size: 0.8 })) : []);
 function atr(cs, n = 14) { return wilder(cs.map((_, i) => trOf(cs, i)), n); }
 // DMI(+DI, -DI)와 ADX(14)
 function dmi(cs, n = 14) {
@@ -1230,6 +1249,7 @@ const IND = [
   { id: 'bb',   name: '볼린저밴드', desc: '20, 2σ', pane: 'main', on: false },
   { id: 'ichi', name: '일목균형표', desc: '9, 26, 52 · 전환·기준·선행·후행', pane: 'main', on: false },
   { id: 'psar', name: '파라볼릭 SAR', desc: '0.02, 0.2 · 점', pane: 'main', on: false },
+  { id: 'st',   name: '슈퍼트렌드', desc: '10, 3', pane: 'main', on: true },
   { id: 'vwap', name: 'VWAP', desc: '거래량 가중 평균가 · 매일 오전 9시 초기화 · 일봉 이상에서는 안 그려요', pane: 'main', on: false },
   { id: 'csr',  name: 'My Cloud SR', desc: '1분 구름 60·200 · 큰 추세 1200 · 구름 되돌림 신호와 손익(R) 계산', pane: 'main', on: false },
   { id: 'vol',  name: '거래량', desc: '캔들 아래 막대', pane: 'main', on: true },
@@ -1264,6 +1284,7 @@ const IP = {
   ema:   [['a', '1번 기간', 20, 1, 500, 1], ['b', '2번 기간', 60, 1, 1000, 1]],
   bb:    [['n', '기간', 20, 2, 300, 1], ['k', '표준편차 배수', 2, 0.5, 5, 0.1]],
   ichi:  [['c', '전환선', 9, 1, 100, 1], ['b', '기준선', 26, 1, 200, 1], ['s', '선행스팬2', 52, 1, 300, 1], ['d', '이동(후행)', 26, 1, 200, 1]],
+  st:    [['n', 'ATR 기간', 10, 1, 200, 1], ['f', '배수', 3, 0.5, 20, 0.1]],
   psar:  [['st', '가속도', 0.02, 0.001, 0.2, 0.001], ['mx', '최대 가속도', 0.2, 0.01, 1, 0.01]],
   rsi:   [['n', '기간', 14, 2, 200, 1], ['hi', '위 기준선', 70, 50, 100, 1], ['lo', '아래 기준선', 30, 0, 50, 1]],
   srsi:  [['k', '%K', 3, 1, 50, 1], ['d', '%D', 3, 1, 50, 1], ['r', 'RSI 기간', 5, 2, 200, 1], ['s', '스토캐스틱 기간', 5, 2, 200, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
@@ -1294,7 +1315,7 @@ function barsNeeded() {
   add(q('ema', 'a', 'b'), (...a) => Math.max(...a) * 3 + W);
   add(q('bb', 'n'), n => n + W);
   add(q('ichi', 'c', 'b', 's', 'd'), (c, b, s, d) => Math.max(c, b, s) + d + W);
-  for (const id of ['rsi', 'atr', 'dmi']) add(q(id, 'n'), n => n * 6 + W);
+  for (const id of ['rsi', 'atr', 'dmi', 'st']) add(q(id, 'n'), n => n * 6 + W);
   for (const id of ['srsi', 'srsi2', 'srsi3']) add(q(id, 'r', 's', 'k', 'd'), (r, s, k, d) => r * 6 + s + k + d + W);
   add(q('stoch', 'n', 'k', 'd'), (n, k, d) => n + k + d + W);
   add(q('macd', 'f', 's', 'g'), (f, s, g) => Math.max(f, s) * 3 + g * 3 + W);
@@ -1313,7 +1334,7 @@ function setPv(id, k, v) {
 }
 const lv2 = id => [pv(id, 'hi'), pv(id, 'lo')];
 // 지표 목록에 보여 줄 설명(지금 수치 반영)
-const IND_TAIL = { ichi: '전환·기준·선행·후행', psar: '점', rsi: '', srsi: '', stoch: '', dmi: '+DI, -DI, ADX', atr: '평균 변동폭', mfi: '거래량 반영 RSI' };
+const IND_TAIL = { ichi: '전환·기준·선행·후행', st: '초록 상승 · 분홍 하락 · 화살표는 방향이 바뀐 봉', psar: '점', rsi: '', srsi: '', stoch: '', dmi: '+DI, -DI, ADX', atr: '평균 변동폭', mfi: '거래량 반영 RSI' };
 function descOf(d) {
   const ps = IP[d.id];
   if (!ps) return d.desc;
@@ -1347,6 +1368,8 @@ const SPEC = {
           lines: { eFast: { color: 'rgba(255,255,255,.95)', lineWidth: 2 }, eSlow: { color: 'rgba(255,255,255,.55)' }, eBig: { color: 'rgba(176,164,255,.9)', lineWidth: 2, lineStyle: 2 },
                    res: { color: 'rgba(240,69,79,.85)', steps: true, breaks: true }, sup: { color: 'rgba(38,198,178,.85)', steps: true, breaks: true },
                    stp: { color: 'rgba(255,138,61,.9)', breaks: true, lineStyle: 2 }, tgt: { color: 'rgba(61,214,255,.9)', breaks: true, lineStyle: 2 } } },
+  st:   { calc: (a, cs) => supertrend(cs, pv('st', 'n'), pv('st', 'f')),
+          lines: { up: { color: ST_UP, lineWidth: 2, breaks: true }, dn: { color: ST_DN, lineWidth: 2, breaks: true } }, leg: [['up', '슈퍼트렌드'], ['dn', '슈퍼트렌드']] },
   psar: { calc: (a, cs) => ({ s: psar(cs, pv('psar', 'st'), pv('psar', 'mx')) }), lines: { s: { color: '#e8ebf0', dots: true } }, leg: [['s', 'SAR']] },
   vwap: { calc: (a, cs) => ({ v: vwap(cs) }), lines: { v: { color: '#ff7eb6', lineWidth: 2 } }, leg: [['v', 'VWAP']] },
   stoch: { calc: (a, cs) => stoch(cs, pv('stoch', 'n'), pv('stoch', 'k'), pv('stoch', 'd')),
@@ -1386,7 +1409,7 @@ function setMarks(data) {
     if (t === 'S') return { time, position: 'aboveBar', color: '#ff4fd8', shape: 'arrowDown', size: 1.2 };
     return { time, position: t === 'bu' ? 'aboveBar' : 'belowBar', color: 'rgba(160,166,178,.8)', shape: 'circle', size: 0.4 };
   }).filter(m => m.shape !== 'circle' || csrOpt('breaks')) : [];
-  m.push(...paperMarks());
+  m.push(...stMarks(data, state.candles), ...paperMarks());
   m.sort((x, y) => x.time - y.time);
   markersApi.setMarkers(m);
 }
@@ -1583,7 +1606,7 @@ function legend(c = state.candles[state.candles.length - 1]) {
   let csrRow = '';
   if (D.ma) parts.push(...[['m7', 'MA' + pv('ma', 'a'), C.ma[0]], ['m25', 'MA' + pv('ma', 'b'), C.ma[1]], ['m99', 'MA' + pv('ma', 'c'), C.ma[2]]].map(([k, n, col]) => v('ma', k) == null ? '' : `<i style="color:${col}">${n} ${fmt(v('ma', k), d)}</i>`));
   if (D.ema) parts.push(...[['e20', 'EMA' + pv('ema', 'a'), C.ema[0]], ['e60', 'EMA' + pv('ema', 'b'), C.ema[1]]].map(([k, n, col]) => v('ema', k) == null ? '' : `<i style="color:${col}">${n} ${fmt(v('ema', k), d)}</i>`));
-  for (const id of ['ichi', 'psar', 'vwap']) {
+  for (const id of ['ichi', 'st', 'psar', 'vwap']) {
     if (!D[id]) continue;
     const sp = SPEC[id];
     for (const [k, n] of sp.leg) if (v(id, k) != null) parts.push(`<i style="color:${sp.lines[k].color}">${n} ${fmt(v(id, k), d)}</i>`);
@@ -2137,7 +2160,7 @@ function renderBook() {
 }
 setInterval(renderBook, 1000);
 // 거래소마다 소켓 하나: 지금 폴더의 종목과 보고 있는 종목의 시세, 보고 있는 종목의 체결(업비트) 또는 봉(바이낸스)
-const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : []), ...paperCodes(), ...Object.keys(ALERTS), ...(rowOpt('macro') ? ['BN:BTCUSDT', 'KRW-BTC', 'KRW-USDT'] : []), ...(ex === 'upbit' && rowOpt('kimp') && favs().some(c => exOf(c) === 'upbit') ? ['KRW-USDT'] : [])])].filter(c => exOf(c) === ex);
+const watched = ex => [...new Set([...favs(), state.market, ...(multiOpen() ? M.codes : []), ...paperCodes(), ...Object.keys(ALERTS), ...Object.keys(HOLD || {}), ...(rowOpt('macro') ? ['BN:BTCUSDT', 'KRW-BTC', 'KRW-USDT'] : []), ...(ex === 'upbit' && rowOpt('kimp') && favs().some(c => exOf(c) === 'upbit') ? ['KRW-USDT'] : [])])].filter(c => exOf(c) === ex);
 const sockets = {
   upbit: {
     url: () => (watched('upbit').length ? UPBIT_WS : null),
@@ -2648,7 +2671,7 @@ function sparkCell(code) {
 // 신호 뱃지(봉이 닫힌 것만 봄): My Cloud SR 최근 신호, RSI 과매수·과매도, 거래량 급증
 const sigCache = new Map(); // code → { key, html }
 function badgeHtml(code) {
-  return trackBadge(code) + flagBadge(code) + pickBadge(code) + paperBadge(code) + sigBadge(code);
+  return holdBadge(code) + trackBadge(code) + flagBadge(code) + pickBadge(code) + paperBadge(code) + sigBadge(code);
 }
 function sigBadge(code) {
   if (!rowOpt('badge')) return '';
@@ -3440,6 +3463,7 @@ function trkStart(codes) {
 }
 // 차트 위 버튼과 시작 가격 선
 function trackView() {
+  holdView();
   const code = state.market, x = TRK[code], r = trkRate(code), el = $('trkBtn');
   const h = x ? `추적 <b class="${r == null ? '' : cls(r)}">${r == null ? '…' : trkPct(r)}</b>` : '추적 시작';
   if (el.innerHTML !== h) el.innerHTML = h;
@@ -3492,6 +3516,156 @@ $('trkDlg').addEventListener('click', async e => {
   trkRender(); renderWatch();
 });
 setInterval(() => { if ($('trkDlg').open && document.visibilityState === 'visible') trkRender(); }, 3000);
+// ---------- 내 평단: 실제로 산 가격·수량을 직접 적어 두고 수익률을 봄(이 기기에만 저장, 거래소 계정과 연결하지 않음) ----------
+var HOLD = {}; // 코드 → { p: 평균 매수가, q: 수량(0이면 안 적음), s: 1 롱(현물 포함) | -1 숏 }
+try { const o = JSON.parse(store.get('hold', '{}')); if (o && typeof o === 'object' && !Array.isArray(o)) for (const [k, v] of Object.entries(o)) if (CODE_RE.test(k) && v && +v.p > 0 && Number.isFinite(+v.p)) HOLD[k] = { p: +v.p, q: +v.q > 0 && Number.isFinite(+v.q) ? +v.q : 0, s: v.s === -1 && exOf(k) === 'binance' ? -1 : 1 }; } catch {}
+var holdLine = null, holdKey = '', holdS = 1;
+function holdRate(code) { const x = HOLD && HOLD[code], t = state.tickers[code]; return x && t && t.price > 0 ? x.s * (t.price / x.p - 1) : null; }
+function holdBadge(code) {
+  const r = holdRate(code);
+  return r == null ? '' : `<i class="bd hold ${cls(r)}">내 ${trkPct(r)}</i>`;
+}
+function holdMark(show) {
+  if (holdLine) { candleS.removePriceLine(holdLine); holdLine = null; }
+  const x = HOLD[state.market];
+  if (x && show) holdLine = candleS.createPriceLine({ price: x.p, color: '#c58bff', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '내 평단' });
+}
+function holdView() {
+  const code = state.market, x = HOLD[code], r = holdRate(code), el = $('holdBtn');
+  const h = x ? `평단 <b class="${r == null ? '' : cls(r)}">${r == null ? '…' : trkPct(r)}</b>` : '평단';
+  if (el.innerHTML !== h) el.innerHTML = h;
+  el.classList.toggle('on', !!x);
+  const key = x ? code + x.p : '';
+  if (key !== holdKey) { holdKey = key; holdMark(true); }
+}
+const holdNum = v => { const n = Number(String(v).replace(/[,\s원$]/g, '')); return Number.isFinite(n) ? n : NaN; };
+const holdRaw = n => (n ? n.toLocaleString('en-US', { maximumFractionDigits: 10, useGrouping: true }) : '');
+const holdCur = code => (exOf(code) === 'binance' ? 'USDT' : 'KRW');
+const signC = (c, v) => (v >= 0 ? '+' : '-') + fmtMoneyC(c, Math.abs(v));
+// 수익 부분만 다시 그림(입력 칸은 건드리지 않음)
+function holdRender() {
+  const code = state.market, x = HOLD[code], r = holdRate(code), t = state.tickers[code], cur = holdCur(code);
+  const all = Object.keys(HOLD).sort((a, b) => (holdRate(b) ?? -9) - (holdRate(a) ?? -9));
+  $('holdTop').innerHTML = !x ? '' : `<div class="trkbig ${r == null ? '' : cls(r)}">${r == null ? '…' : trkPct(r)}</div>${x.q && t ? `<dl><dt>평가손익</dt><dd class="${cls(r)}">${signC(cur, r * x.p * x.q)}</dd><dt>산 금액</dt><dd>${fmtMoneyC(cur, x.p * x.q)}</dd>${cur === 'KRW' ? `<dt>지금 금액</dt><dd>${fmtMoneyC(cur, t.price * x.q)}</dd>` : ''}</dl>` : ''}`;
+  // 전체 합계: 수량을 적었고 시세를 받은 것만. 달러는 업비트 테더 시세로 환산
+  const uk = state.tickers['KRW-USDT']?.price, can = all.filter(c => HOLD[c].q && holdRate(c) != null && (holdCur(c) === 'KRW' || uk));
+  let cost = 0, pnl = 0;
+  for (const c of can) { const k = (holdCur(c) === 'KRW' ? 1 : uk) * HOLD[c].p * HOLD[c].q; cost += k; pnl += k * holdRate(c); }
+  const usd = can.some(c => holdCur(c) !== 'KRW');
+  $('holdAll').innerHTML = (all.length ? `<h3>적어 둔 종목 <small>${all.length}개</small></h3>` + (can.length ? `<dl><dt>산 금액 합계</dt><dd>${usd ? '약 ' : ''}${fmtMoneyC('KRW', cost)}</dd><dt>평가손익 합계</dt><dd class="${cls(pnl)}">${signC('KRW', pnl)} (${trkPct(pnl / cost)})</dd></dl>` : '')
+    + (can.length && can.length < all.length ? `<p class="hint3">합계에는 수량을 적은 ${can.length}개만 넣었어요.</p>` : '') + (usd ? '<p class="hint3">선물은 지금 테더 시세로 원화 환산했어요.</p>' : '')
+    + `<ul class="trkl">${all.map(c => { const q = holdRate(c); return `<li><button data-holdgo="${esc(c)}"><b>${esc(labelOf(c))}${exOf(c) === 'binance' ? ` <small>${HOLD[c].s === 1 ? '롱' : '숏'}</small>` : ''}</b><small>${fmtP(c, HOLD[c].p)}</small><em class="${q == null ? '' : cls(q)}">${q == null ? '…' : trkPct(q)}</em></button></li>`; }).join('')}</ul>` : '')
+    + '<p class="hint3">수수료·레버리지·펀딩비는 빼고 가격만 계산해요. 이 기기에만 저장돼요.</p>';
+}
+function holdSide() { document.querySelectorAll('#holdSide button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.side === holdS))); }
+async function holdOpen() {
+  const code = state.market, x = HOLD[code];
+  $('holdTitle').textContent = `${labelOf(code)} 내 평단`;
+  $('holdP').value = x ? holdRaw(x.p) : ''; $('holdQ').value = x ? holdRaw(x.q) : '';
+  $('holdUnit').textContent = holdCur(code) === 'KRW' ? '원' : 'USDT';
+  $('holdSide').hidden = exOf(code) !== 'binance'; holdS = x ? x.s : 1; holdSide();
+  $('holdDel').hidden = !x; $('holdErr').textContent = '';
+  holdRender();
+  $('holdDlg').showModal();
+  const miss = [...new Set(['KRW-USDT', ...Object.keys(HOLD)])].filter(c => !state.tickers[c]);
+  try { const up = miss.filter(c => exOf(c) === 'upbit'); if (up.length) for (const t of await upbitSnapshot(up)) state.tickers[t.code] = state.tickers[t.code] || t; } catch {}
+  if (miss.length && $('holdDlg').open) holdRender();
+}
+function holdDone() { store.set('hold', JSON.stringify(HOLD)); holdView(); renderWatch(); resubscribe(); }
+$('holdBtn').addEventListener('click', holdOpen);
+$('holdForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const p = holdNum($('holdP').value), q = $('holdQ').value.trim() ? holdNum($('holdQ').value) : 0;
+  if (!(p > 0)) { $('holdErr').textContent = '평균 매수가를 숫자로 적어 주세요.'; $('holdP').focus(); return; }
+  if (!(q >= 0)) { $('holdErr').textContent = '수량은 숫자로 적어 주세요. 비워 둬도 돼요.'; $('holdQ').focus(); return; }
+  HOLD[state.market] = { p, q, s: exOf(state.market) === 'binance' ? holdS : 1 };
+  holdDone(); $('holdDlg').close(); showToast(`${labelOf(state.market)} 평단 ${fmtP(state.market, p)} 저장했어요`, 2200);
+});
+$('holdDlg').addEventListener('click', async e => {
+  if (e.target === $('holdDlg') || e.target.closest('[data-holdclose]')) { $('holdDlg').close(); return; }
+  const s = e.target.closest('[data-side]');
+  if (s) { holdS = +s.dataset.side; holdSide(); return; }
+  const go = e.target.closest('[data-holdgo]');
+  if (go) { $('holdDlg').close(); if (go.dataset.holdgo !== state.market) select(go.dataset.holdgo); return; }
+  if (e.target.closest('#holdDel')) {
+    if (!(await ask({ title: '평단을 지울까요?', text: `${labelOf(state.market)}에 적어 둔 가격과 수량이 지워져요.`, ok: '지우기', danger: true }))) return;
+    delete HOLD[state.market]; holdDone(); $('holdDlg').close();
+  }
+});
+setInterval(() => { if ($('holdDlg').open && document.visibilityState === 'visible') holdRender(); }, 2000);
+
+// ---------- 백업: 직접 만든 것만 파일 하나로 저장하고 불러옴(받아 온 시세·차트 저장분은 뺌) ----------
+const BAK_JSON = { folders: 'a', track: 'o', hold: 'o', paper: 'o', tabOrder: 'a', multi: 'a', ind: '', indPrm: 'o', csrOpt: 'o', paneH: 'o', rowOpts: 'o', tfShow: 'a', pkFilter: 'o', unlocks: '' };
+const BAK_TEXT = ['foldV', 'folder', 'favTo', 'paperLev', 'paperMarks', 'tf', 'tfM', 'wlSort', 'zoneAlert', 'legend', 'macroOpen', 'pickOn', 'market'];
+const bakIs = k => k in BAK_JSON || BAK_TEXT.includes(k) || (k.startsWith('draw:') && CODE_RE.test(k.slice(5)));
+const bakKeys = () => { const l = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (bakIs(k)) l.push(k); } return l; };
+const bakTake = () => Object.fromEntries(bakKeys().map(k => [k, localStorage.getItem(k)]));
+function bakOk(k, v) {
+  if (typeof v !== 'string' || !bakIs(k)) return false;
+  if (BAK_TEXT.includes(k)) return v.length < 200;
+  let o; try { o = JSON.parse(v); } catch { return false; }
+  const kind = k.startsWith('draw:') ? 'a' : BAK_JSON[k];
+  if (kind === 'a' ? !Array.isArray(o) : kind === 'o' ? !o || typeof o !== 'object' || Array.isArray(o) : false) return false;
+  if (k === 'folders') return o.length > 0 && o.every(f => f && typeof f.name === 'string' && Array.isArray(f.items));
+  if (k === 'paper') return !!o.bal && Number.isFinite(o.bal.KRW) && Number.isFinite(o.bal.USDT) && !!o.pos && typeof o.pos === 'object' && Array.isArray(o.orders) && Array.isArray(o.hist);
+  return true;
+}
+function bakSum(d) {
+  const J = (k, z) => { try { return JSON.parse(d[k]) || z; } catch { return z; } };
+  const f = J('folders', []), dr = Object.keys(d).filter(k => k.startsWith('draw:')).reduce((s, k) => s + J(k, []).length, 0);
+  return `폴더 ${f.length}개(종목 ${f.reduce((s, x) => s + x.items.length, 0)}개) · 작도 ${dr}개 · 추적 ${Object.keys(J('track', {})).length}개 · 평단 ${Object.keys(J('hold', {})).length}개 · 가상매매 기록 ${(J('paper', {}).hist || []).length}건`;
+}
+// 통째로 바꿈. 도중에 실패하면(저장 공간 부족 등) 원래대로 되돌림
+function bakPut(d) {
+  const was = bakTake();
+  const put = o => { bakKeys().forEach(k => localStorage.removeItem(k)); for (const [k, v] of Object.entries(o)) localStorage.setItem(k, v); };
+  try { put(d); } catch (e) { try { put(was); } catch {} throw e; }
+}
+function bakReload() { store.set = () => {}; store.del = () => {}; location.reload(); } // 새로 열리기 전에 시세가 들어와 옛 기록을 덮어쓰지 않게
+async function bakSave() {
+  const d = new Date(), n = x => String(x).padStart(2, '0'), name = `SUBRO_backup_${d.getFullYear()}${n(d.getMonth() + 1)}${n(d.getDate())}_${n(d.getHours())}${n(d.getMinutes())}.json`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'SUBRO', v: 1, at: d.toISOString(), data: bakTake() })], { type: 'application/json' }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  store.set('bakAt', String(Date.now())); bakInfo();
+}
+function bakInfo(msg, bad) {
+  const at = +store.get('bakAt', '0') || 0;
+  $('bakMsg').textContent = msg || (at ? `마지막 백업: ${trkWhen(at)} · '다운로드' 폴더에 있어요.` : '아직 백업한 적이 없어요.');
+  $('bakMsg').classList.toggle('bad', !!bad);
+  $('bakUndo').hidden = !store.get('bakPrev', '');
+}
+async function bakLoad(file) {
+  let d;
+  try {
+    if (file.size > 5e6) throw 0;
+    const o = JSON.parse(await file.text());
+    if (o.app !== 'SUBRO' || !o.data || typeof o.data !== 'object') throw 0;
+    d = Object.fromEntries(Object.entries(o.data).filter(([k, v]) => bakOk(k, v)));
+    if (!d.folders) throw 0;
+    d.at = o.at;
+  } catch { bakInfo('SUBRO 백업 파일이 아니거나 내용이 깨졌어요. 바뀐 것은 없어요.', true); return; }
+  const at = Date.parse(d.at); delete d.at;
+  if (!(await ask({ title: '이 백업으로 바꿀까요?', text: `${at ? trkWhen(at) + '에 만든 백업: ' : ''}${bakSum(d)}. 지금 이 기기에 있는 것(${bakSum(bakTake())})은 이 내용으로 바뀌어요. 바꾼 뒤에도 설정에서 되돌릴 수 있어요.`, ok: '바꾸기', danger: true }))) return;
+  bakApply(d);
+}
+function bakApply(d) {
+  try { localStorage.setItem('bakPrev', JSON.stringify(bakTake())); bakPut(d); } catch { bakInfo('저장 공간이 모자라 불러오지 못했어요. 원래 내용은 그대로예요.', true); return; }
+  try { sessionStorage.setItem('bakDone', '1'); } catch {}
+  bakReload();
+}
+$('bakSave').addEventListener('click', () => bakSave().catch(() => bakInfo('파일을 만들지 못했어요.', true)));
+$('bakLoad').addEventListener('click', () => { $('bakFile').value = ''; $('bakFile').click(); });
+$('bakFile').addEventListener('change', () => { const f = $('bakFile').files[0]; if (f) bakLoad(f).finally(() => { $('bakFile').value = ''; }); }); // 비워야 같은 파일을 다시 골라도 동작함
+$('bakUndo').addEventListener('click', async () => {
+  let d; try { d = JSON.parse(store.get('bakPrev', '')); } catch { return; }
+  if (await ask({ title: '불러오기 전으로 되돌릴까요?', text: `${bakSum(d)} 상태로 돌아가요.`, ok: '되돌리기', danger: true })) bakApply(d);
+});
+$('settings').addEventListener('click', () => bakInfo());
+try { if (sessionStorage.getItem('bakDone')) { sessionStorage.removeItem('bakDone'); setTimeout(() => showToast('백업 내용으로 바꿨어요', 2500), 600); } } catch {}
+// 앱으로 설치해 쓰는 기기에서는 저장 공간이 모자랄 때 브라우저가 기록을 지우지 않도록 부탁해 둠
+if (matchMedia('(display-mode: standalone)').matches) { try { navigator.storage?.persist?.().catch(() => {}); } catch {} }
 // ---------- 여러 차트: 종목마다 차트를 위아래로 쌓아 보기 ----------
 // 시간축과 십자선만 맞추고, 가격축·지표는 차트마다 따로(가격대가 달라도 각자 자동으로 맞춤)
 const M_MAX = 8;
@@ -3655,9 +3829,9 @@ function mDraw(o) {
     if (x.hist) { x.series.setData(cs.flatMap((c, i) => (arr[i] == null ? [] : [{ time: c.time, value: arr[i], color: arr[i] >= 0 ? 'rgba(240,69,79,.6)' : 'rgba(61,127,255,.6)' }]))); continue; }
     x.series.setData(x.breaks ? gapLine(arr, cs) : cs.flatMap((c, i) => (arr[i] == null ? [] : [{ time: c.time, value: arr[i] }])));
   }
-  o.marks.setMarkers(data.csr ? data.csr.marks.filter(m => m.t === 'L' || m.t === 'S').map(({ i, t }) => (t === 'L'
+  o.marks.setMarkers([...stMarks(data, cs), ...(data.csr ? data.csr.marks.filter(m => m.t === 'L' || m.t === 'S').map(({ i, t }) => (t === 'L'
     ? { time: cs[i].time, position: 'belowBar', color: '#7cfc00', shape: 'arrowUp', size: 1.1 }
-    : { time: cs[i].time, position: 'aboveBar', color: '#ff4fd8', shape: 'arrowDown', size: 1.1 })) : []);
+    : { time: cs[i].time, position: 'aboveBar', color: '#ff4fd8', shape: 'arrowDown', size: 1.1 })) : [])].sort((x, y) => x.time - y.time));
   o.cost = performance.now() - t9;
   if (live) return;
   const d = cs.length ? pdec(o.code, cs[cs.length - 1].close) : 2;
@@ -4249,7 +4423,9 @@ function askNotify() {
 
 // ---------- 차트 캡처·공유 ----------
 async function chartShot() {
-  const base = chart.takeScreenshot();
+  holdMark(false); // 남에게 보내는 그림이라 내 평단은 뺌
+  let base;
+  try { base = chart.takeScreenshot(); } finally { holdMark(true); }
   const W = base.width, H = base.height, r = W / $('chart').clientWidth;
   const head = Math.round(58 * r), foot = Math.round(20 * r);
   const cv = document.createElement('canvas');
@@ -4681,7 +4857,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 63';
+$('ver').textContent = '버전 64';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

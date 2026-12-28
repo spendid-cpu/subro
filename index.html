@@ -84,7 +84,7 @@
     </div>
   </header>
 
-  <div class="frow2"><button id="flagBar" class="flagbar" aria-haspopup="dialog" hidden></button><button id="trkBtn" class="trkbtn">추적 시작</button></div>
+  <div class="frow2"><button id="flagBar" class="flagbar" aria-haspopup="dialog" hidden></button><button id="trkBtn" class="trkbtn">추적 시작</button><button id="holdBtn" class="trkbtn" aria-haspopup="dialog">평단</button></div>
   <section class="stats" aria-label="24시간 요약">
     <div><span>고가</span><b id="hi">-</b></div>
     <div><span>저가</span><b id="lo">-</b></div>
@@ -161,6 +161,20 @@
   <div class="dlghead"><b id="pfTitle">필터</b><button class="close" data-pfclose>닫기</button></div>
   <div id="pfBody"></div>
 </dialog>
+<dialog id="holdDlg" class="dlg flagdlg" aria-labelledby="holdTitle">
+  <div class="dlghead"><b id="holdTitle"></b><button class="close" data-holdclose="1">닫기</button></div>
+  <div class="holdscroll">
+    <div id="holdTop"></div>
+    <form id="holdForm" novalidate>
+      <div id="holdSide" class="pfopt" hidden><button type="button" data-side="1">롱 (오르면 이익)</button><button type="button" data-side="-1">숏 (내리면 이익)</button></div>
+      <label>평균 매수가 (<span id="holdUnit">원</span>)<input id="holdP" type="text" inputmode="decimal" autocomplete="off" maxlength="24"></label>
+      <label>수량 <small>안 적어도 수익률은 나와요</small><input id="holdQ" type="text" inputmode="decimal" autocomplete="off" maxlength="24"></label>
+      <p id="holdErr" class="holderr" role="alert"></p>
+      <div class="trkact"><button type="button" id="holdDel" class="ghost" hidden>지우기</button><button class="solid">저장</button></div>
+    </form>
+    <div id="holdAll"></div>
+  </div>
+</dialog>
 <dialog id="trkDlg" class="dlg flagdlg" aria-labelledby="trkTitle">
   <div class="dlghead"><b id="trkTitle"></b><button class="close" data-trkclose="1">닫기</button></div>
   <div id="trkBody"></div>
@@ -227,6 +241,14 @@
       <label><input type="checkbox" data-opt="turnover"> 거래대금(24시간)</label>
       <label><input type="checkbox" data-opt="kimp"> 김프 · 펀딩비 <small>(업비트는 김치 프리미엄, 바이낸스는 펀딩비)</small></label>
       <label><input type="checkbox" data-opt="badge"> 신호 뱃지 <small>(SR▲·SR▼ = 방금 닫힌 봉의 My Cloud SR 롱·숏 신호, RSI 30↓·70↑, 거래량×3▲▼ = 방금 닫힌 봉의 거래량이 평소 3배 이상이고 오른 봉·내린 봉 · 지금 차트 간격 기준)</small></label>
+    </fieldset>
+    <fieldset class="rowopts">
+      <legend>백업</legend>
+      <p class="hint2" style="margin:0 0 8px">폴더·작도·추적·평단·가상매매·지표 설정은 이 기기에만 있어요. 파일로 저장해 두면 폰을 바꾸거나 PC에서도 그대로 불러올 수 있어요.</p>
+      <div class="bakrow"><button type="button" id="bakSave" class="ghost">파일로 저장</button><button type="button" id="bakLoad" class="ghost">파일 불러오기</button></div>
+      <button type="button" id="bakUndo" class="ghost bakundo" hidden>불러오기 전으로 되돌리기</button>
+      <p id="bakMsg" class="hint2 bakmsg" role="status"></p>
+      <input id="bakFile" type="file" hidden>
     </fieldset>
     <p class="hint2">시세 출처: 업비트·바이낸스 공개 API · 투자 판단의 근거로 쓰지 마세요</p>
     <p class="ver" id="ver"></p>
