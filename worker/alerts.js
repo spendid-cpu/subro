@@ -101,9 +101,11 @@ export class AlertHub extends DurableObject {
     const J = (o, s = 200) => Response.json(o, { status: s });
     const path = new URL(req.url).pathname;
     if (path === '/v1/push/key') return J({ key: (await this.keys()).pub, last: +(this.meta('last') || 0), bn: this.meta('bn') || '' });
+    if (path === '/v1/shared') { const x = this.shared(); return J({ v: x.v, items: x.items, ready: this.owner() }); }
     const text = await req.text();
     if (text.length > MAX_BODY) return J({ error: 'too big' }, 413);
     let o; try { o = JSON.parse(text); } catch { return J({ error: 'bad json' }, 400); }
+    if (path.startsWith('/v1/shared/')) return this.sharedPost(path, o || {}, req, J);
     const s = o && o.sub;
     let ok = false;
     try { const u = new URL(s.endpoint); ok = u.protocol === 'https:' && !u.port && PUSH_HOST.test(u.hostname) && s.endpoint.length < 1000 && unb64(s.keys.p256dh).length === 65 && unb64(s.keys.auth).length === 16; } catch {}
@@ -136,6 +138,38 @@ export class AlertHub extends DurableObject {
     for (const a of want.values()) this.sql.exec('INSERT INTO al (dev, code, price, side) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', id, a.c, a.p, a.s);
     await this.arm();
     return J({ ok: true, fired, count: want.size });
+  }
+
+  // 'SUBRO' 공유 폴더: 누구나 읽고, 운영자 비밀번호(OWNER_KEY, Cloudflare에만 있음)를 아는 사람만 바꿈
+  owner() { return String(this.env.OWNER_KEY || '').trim().length >= 10; }
+  shared() { try { return JSON.parse(this.meta('shared')) } catch { return { v: 0, items: [] }; } }
+  async mac(text) {
+    const k = await crypto.subtle.importKey('raw', te.encode(String(this.env.OWNER_KEY).trim()), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return new Uint8Array(await crypto.subtle.sign('HMAC', k, te.encode(text)));
+  }
+  async sharedPost(path, o, req, J) {
+    if (!this.owner()) return J({ error: 'no owner' }, 404);
+    const same = (a, b) => a.length === b.length && crypto.subtle.timingSafeEqual(a, b);
+    if (path === '/v1/shared/login') {
+      // 비밀번호 맞혀 보기 막기: 10분에 한 곳에서 5번, 모두 합쳐 60번까지만 틀릴 수 있음
+      const now = Date.now(), ip = req.headers.get('CF-Connecting-IP') || '';
+      this.fails = (this.fails || []).filter(x => now - x.t < 600000);
+      if (this.fails.length >= 60 || this.fails.filter(x => x.ip === ip).length >= 5) return J({ error: 'slow down' }, 429);
+      const h = async x => new Uint8Array(await crypto.subtle.digest('SHA-256', te.encode(x)));
+      if (typeof o.pw !== 'string' || !same(await h(o.pw.trim()), await h(String(this.env.OWNER_KEY).trim()))) { this.fails.push({ t: now, ip }); return J({ error: 'wrong' }, 401); }
+      const n = b64(crypto.getRandomValues(new Uint8Array(16)));
+      return J({ token: n + '.' + b64(await this.mac('subro-owner:' + n)) }); // 비밀번호를 바꾸면 예전 확인표는 모두 무효
+    }
+    if (path !== '/v1/shared/set') return J({ error: 'not found' }, 404);
+    let ok = false;
+    try { const [n, m] = String(o.token).split('.'); ok = same(unb64(m), await this.mac('subro-owner:' + n)); } catch {}
+    if (!ok) return J({ error: 'not owner' }, 401);
+    if (!Array.isArray(o.items) || o.items.length > 50 || !o.items.every(c => typeof c === 'string' && CODE.test(c))) return J({ error: 'bad items' }, 400);
+    const cur = this.shared();
+    if (o.v !== cur.v) return J({ error: 'conflict', v: cur.v, items: cur.items }, 409);
+    const v = Math.max(Date.now(), cur.v + 1);
+    this.put('shared', JSON.stringify({ v, items: [...new Set(o.items)] }));
+    return J({ v });
   }
 
   async prices(codes) {

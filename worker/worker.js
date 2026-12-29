@@ -44,12 +44,13 @@ export default {
       new Response(body, { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...cors, ...extra } });
 
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    // 가격 알림: 저장소 하나(AlertHub)가 모두 맡음
+    // 가격 알림과 'SUBRO' 공유 폴더: 저장소 하나(AlertHub)가 모두 맡음
     const p0 = new URL(req.url).pathname;
-    if (p0.startsWith('/v1/push/')) {
+    const isShared = p0 === '/v1/shared';
+    if (p0.startsWith('/v1/push/') || isShared || p0.startsWith('/v1/shared/')) {
       if (!allowed) return reply('{"error":"origin not allowed"}', 403);
       if (!env.ALERTS) return reply('{"error":"not ready"}', 404);
-      if (req.method !== (p0 === '/v1/push/key' ? 'GET' : 'POST')) return reply('{"error":"method not allowed"}', 405);
+      if (req.method !== (p0 === '/v1/push/key' || isShared ? 'GET' : 'POST')) return reply('{"error":"method not allowed"}', 405);
       try {
         const r = await env.ALERTS.get(env.ALERTS.idFromName('main'), { locationHint: 'apac' }).fetch(req);
         return reply(await r.text(), r.status, { 'Cache-Control': 'no-store' });

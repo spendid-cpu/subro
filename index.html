@@ -42,6 +42,7 @@
   <p id="lowNote" class="picknote" hidden><b>일봉 RSI 35 이하</b> 업비트 코인, 낮은 순서. <b>사라는 뜻은 아니에요</b> (눌러서 자세히). <br>★는 거래가 붙는데 가격이 버티는 코인(RSI 40까지)이에요. 지난 1년 반 기록에서 30일 뒤 오른 경우는 25%로 전체(26%)와 비슷했고 ★도 낫지 않았어요. 시총 5천억 원 이상이면서 유통 80% 이상이면 29%였어요.</p>
   <p id="trdNote" class="picknote" hidden>최근 5일 안에 <b>일봉 하락 추세선을 넘고 MA20 위</b>. <b>사라는 뜻은 아니에요</b> (눌러서 자세히). <br>일봉 차트를 열면 그 선이 점선으로 보여요. 지난 1년 반 기록에서 30일 뒤 오른 경우는 32%(전체 26%)였고, 시총 5천억 원 이상이면서 유통 80% 이상이면 40%였어요.</p>
   <p id="pickNote" class="picknote" hidden>업비트에서 지금 눈에 띄게 움직이는 코인이에요. <b>사라는 뜻이 아니에요.</b> 유의 종목은 뺐어요. 지난 1년 기록에서는 이런 코인이 7일 뒤 평균보다 덜 올랐어요.</p>
+  <p id="shrNote" class="picknote" hidden></p>
   <p id="btcWarn" class="picknote warnnote" hidden>지금 비트코인이 <b>일봉 MA20 아래</b>예요. 지난 기록에서 이럴 때 나온 돌파는 7일 뒤 평균 4.8% 내렸어요.</p>
   <div id="pkFilter" class="pkfilter" role="group" aria-label="거르기" hidden></div>
   <button id="favAll" class="favall" hidden></button>
@@ -256,6 +257,12 @@
       <button type="button" id="bakUndo" class="ghost bakundo" hidden>불러오기 전으로 되돌리기</button>
       <p id="bakMsg" class="hint2 bakmsg" role="status"></p>
       <input id="bakFile" type="file" hidden>
+    </fieldset>
+    <fieldset class="rowopts">
+      <legend>SUBRO 폴더 운영자</legend>
+      <div id="shrLogin" class="bakrow"><input id="shrPw" type="password" autocomplete="current-password" maxlength="100" placeholder="운영자 비밀번호" aria-label="운영자 비밀번호"><button type="button" id="shrGo" class="ghost">로그인</button></div>
+      <button type="button" id="shrOut" class="ghost bakundo" hidden>이 기기에서 로그아웃</button>
+      <p id="shrMsg" class="hint2 bakmsg" role="status"></p>
     </fieldset>
     <p class="hint2">시세 출처: 업비트·바이낸스 공개 API · 투자 판단의 근거로 쓰지 마세요</p>
     <p class="ver" id="ver"></p>

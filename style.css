@@ -661,3 +661,8 @@ html,body{touch-action:pan-x pan-y}
 
 .frow2 .flagbar{container-type:inline-size}
 @container (max-width:150px){.flagbar em{display:none}}
+.ctl .mv{font-size:12px;color:var(--ink)}
+#shrLogin{grid-template-columns:1fr 92px}
+#shrLogin[hidden]{display:none}
+#shrLogin input{min-width:0;min-height:42px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:0 12px;font-size:16px}
+#shrOut{width:100%}

@@ -146,15 +146,18 @@ const state = {
   seq: 0,               // 종목·간격을 바꿀 때마다 늘려 늦게 온 응답을 버림
 };
 // 105번은 '가상매매' 폴더: 가상 포지션·주문이 있는 종목이 자동으로 모임(직접 편집 안 됨)
-const AUTO_FI = 100, PAPER_FI = 105, PICK_FI = 106, LOW_FI = 107, TRD_FI = 108; // 100부터는 자동 폴더(내 폴더는 0~19)
+const AUTO_FI = 100, SUB_FI = 104, PAPER_FI = 105, PICK_FI = 106, LOW_FI = 107, TRD_FI = 108; // 100부터는 자동 폴더(내 폴더는 0~19)
 const TD = { mode: null, el: null, timer: null, x: 0, x0: 0, y0: 0, smax: 0, moved: false, dragged: false, suppress: false, dirty: false }; // 폴더 탭 끌기 상태
+// 모두가 같이 보는 'SUBRO' 폴더. key가 있으면 운영자 기기. sent: 서버와 같은 것으로 확인된 목록
+const SHR = { name: 'SUBRO', items: [], v: 0, sent: '', key: store.get('shrKey', ''), ready: null };
+try { const o = JSON.parse(store.get('shared', '{}')) || {}; SHR.items = cleanList(o.items); SHR.v = +o.v || 0; SHR.sent = SHR.items.join(); } catch {}
 const pickOn = () => store.get('pickOn', '0') === '1';
 {
   const f = +store.get('folder', '0') || 0;
-  state.fi = f === PICK_FI && !pickOn() ? LOW_FI : [PAPER_FI, PICK_FI, LOW_FI, TRD_FI].includes(f) || state.folders[f] ? f : 0;
+  state.fi = f === PICK_FI && !pickOn() ? LOW_FI : [SUB_FI, PAPER_FI, PICK_FI, LOW_FI, TRD_FI].includes(f) || state.folders[f] ? f : 0;
 }
 // 106번은 '주목' 폴더: 조건에 맞는 코인이 자동으로 모임
-const folder = () => (state.fi === TRD_FI ? { name: '추세돌파', items: pkPass(TRD), paper: true, pick: true } : state.fi === LOW_FI ? { name: '저점공략', items: pkPass(LOW), paper: true, pick: true } : state.fi === PICK_FI ? { name: '주목', items: pkPass(PK), paper: true, pick: true } : state.fi === PAPER_FI ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
+const folder = () => (state.fi === SUB_FI ? (SHR.key ? SHR : { name: 'SUBRO', items: SHR.items, paper: true, look: true }) : state.fi === TRD_FI ? { name: '추세돌파', items: pkPass(TRD), paper: true, pick: true } : state.fi === LOW_FI ? { name: '저점공략', items: pkPass(LOW), paper: true, pick: true } : state.fi === PICK_FI ? { name: '주목', items: pkPass(PK), paper: true, pick: true } : state.fi === PAPER_FI ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
 const favs = () => folder().items;
 // 별을 누르면 담길 폴더. 자동 폴더(주목·가상매매)를 보고 있으면 첫 번째 폴더
 // 자동 폴더에서 별을 누르면 마지막으로 담았던 내 폴더로
@@ -166,12 +169,13 @@ const saveFolders = () => {
   const seen = new Set();
   state.folders.forEach((f, i) => { if (!f.id || seen.has(f.id)) f.id = 'u' + Date.now().toString(36) + i + Math.random().toString(36).slice(2, 6); seen.add(f.id); });
   store.set('folders', JSON.stringify(state.folders));
+  if (typeof shrChanged === 'function') shrChanged();
 };
 if (new Set(state.folders.map(f => f.id || '')).size < state.folders.length || !state.folders[0].id) saveFolders();
 // 탭 순서: 끌어서 바꾼 순서(tabOrder)를 따르고, 거기 없는 탭(새 폴더 등)은 원래 앞 탭의 바로 뒤에
 const tabKey = fi => (fi >= AUTO_FI ? 'a' + fi : state.folders[fi].id);
 function tabList() {
-  const base = [LOW_FI, TRD_FI, PICK_FI, ...state.folders.map((f, i) => i), PAPER_FI], keys = base.map(tabKey);
+  const base = [SUB_FI, LOW_FI, TRD_FI, PICK_FI, ...state.folders.map((f, i) => i), PAPER_FI], keys = base.map(tabKey);
   let o = [];
   try { o = JSON.parse(store.get('tabOrder', '[]')); } catch {}
   o = [...new Set(Array.isArray(o) ? o : [])].filter(k => keys.includes(k));
@@ -426,12 +430,13 @@ $('back').addEventListener('click', () => { location.hash = 'watch'; });
 
 // ---------- 폴더 ----------
 const AUTO_TAB = {
+  [SUB_FI]: ['SUBRO', '#ffc93c', () => SHR.items.length],
   [LOW_FI]: ['저점공략', '#7fb2ff', () => pkPass(LOW).length], [TRD_FI]: ['추세돌파', '#5fe0ba', () => pkPass(TRD).length],
   [PICK_FI]: ['주목', '#7cfc00', () => pkPass(PK).length], [PAPER_FI]: ['가상매매', '#b388ff', () => paperCodes().length],
 };
 function renderFolders() {
   if (TD.mode === 'drag') { TD.dirty = true; return; } // 끄는 중에는 다시 그리지 않음
-  $('folders').innerHTML = tabList().filter(i => i !== PICK_FI || pickOn()).map(i => {
+  $('folders').innerHTML = tabList().filter(i => (i !== PICK_FI || pickOn()) && (i !== SUB_FI || SHR.key || SHR.items.length || state.fi === SUB_FI)).map(i => {
     const [name, col, n] = i >= AUTO_FI ? [AUTO_TAB[i][0], AUTO_TAB[i][1], AUTO_TAB[i][2]()] : [state.folders[i].name, fColor(i), state.folders[i].items.length];
     return `<button role="tab" data-fi="${i}" aria-selected="${i === state.fi}" style="--fc:${col}"${i === PAPER_FI ? ' class="ftab-paper"' : ''}><span class="flag" aria-hidden="true"></span>${esc(name)}<small>${n}</small></button>`;
   }).join('') + '<button id="addF" class="addf" aria-label="폴더 추가">+ 폴더</button>';
@@ -450,6 +455,7 @@ function selectFolder(i) {
   loadTickers(favs());
   prefetchFavs();
   if (i >= PICK_FI) loadPicks(true);
+  if (i === SUB_FI) shrLoad(true);
 }
 async function renameFolder(i = state.fi) {
   const f = state.folders[i];
@@ -654,16 +660,17 @@ function renderWatch() {
   $('empty').hidden = n > 0;
   $('emptyName').textContent = folder().name;
   $('empty').classList.toggle('paper', !!folder().paper);
-  $('empty').classList.toggle('pklist', !!folder().pick);
-  $('pickEmpty').textContent = (state.fi === TRD_FI ? TRD && TRD.note : state.fi === LOW_FI ? LOW && LOW.note : PK && PK.note) || (folder().pick ? pkNone() : '');
+  $('empty').classList.toggle('pklist', !!(folder().pick || folder().look));
+  $('pickEmpty').textContent = folder().look ? '아직 등록된 코인이 없어요.' : (state.fi === TRD_FI ? TRD && TRD.note : state.fi === LOW_FI ? LOW && LOW.note : PK && PK.note) || (folder().pick ? pkNone() : '');
   $('pickNote').hidden = state.fi !== PICK_FI || n === 0;
   $('lowNote').hidden = state.fi !== LOW_FI || n === 0;
   $('trdNote').hidden = state.fi !== TRD_FI || n === 0;
   pkFilters();
-  $('favAll').hidden = !folder().pick || n === 0;
+  shrNote();
+  $('favAll').hidden = !(folder().pick || folder().look) || n === 0;
   $('favAll').textContent = `☆ ${n}개 모두 내 폴더에 담기`;
   $('wl').classList.toggle('paper', !!folder().paper);
-  $('wl').classList.toggle('pklist', !!folder().pick);
+  $('wl').classList.toggle('pklist', !!(folder().pick || folder().look));
   $('edit').textContent = state.editing ? '완료' : '편집';
   $('edit').hidden = n === 0 || !!folder().paper;
   $('wl').classList.toggle('editing', state.editing);
@@ -674,6 +681,7 @@ function renderWatch() {
   $('wl').innerHTML = list.map((code, i) => {
     const right = state.editing
       ? `<div class="ctl">
+           <button data-act="move" data-code="${esc(code)}" class="mv" aria-label="${esc(labelOf(code))} 다른 폴더로">폴더</button>
            <button data-act="up" data-code="${esc(code)}" aria-label="${esc(labelOf(code))} 위로" ${i === 0 ? 'disabled' : ''}>▲</button>
            <button data-act="down" data-code="${esc(code)}" aria-label="${esc(labelOf(code))} 아래로" ${i === n - 1 ? 'disabled' : ''}>▼</button>
            <button data-act="del" data-code="${esc(code)}" class="del" aria-label="${esc(labelOf(code))} 삭제">✕</button>
@@ -686,7 +694,7 @@ function renderWatch() {
           ${avatar(code)}
           ${nameCell(code)}
           ${state.editing ? '' : sparkCell(code) + priceCell(code)}
-        </button>${folder().pick ? favBtn(code) : ''}${right}
+        </button>${folder().pick || folder().look ? favBtn(code) : ''}${right}
       </div>
     </li>`;
   }).join('');
@@ -721,7 +729,7 @@ function updateRow(code, prev) {
 }
 
 async function removeFav(code) {
-  const ok = await ask({ title: '관심종목에서 뺄까요?', text: `${labelOf(code)}을(를) '${folder().name}' 폴더에서 뺍니다.`, ok: '삭제', danger: true });
+  const ok = await ask({ title: '관심종목에서 뺄까요?', text: `${labelOf(code)}을(를) '${folder().name}' 폴더에서 뺍니다.${folder() === SHR ? ' 모두의 화면에서 빠져요.' : ''}`, ok: '삭제', danger: true });
   if (!ok) { closeSwipe(); return; }
   openLi = null;
   const i = favs().indexOf(code);
@@ -748,6 +756,9 @@ $('wl').addEventListener('click', e => {
       return;
     case 'del':
       removeFav(code);
+      return;
+    case 'move':
+      favOpen([code]);
       return;
     case 'up':
       if (i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
@@ -2527,7 +2538,7 @@ $('list').addEventListener('click', e => {
   const s = e.target.closest('button[data-star]');
   if (s) {
     toggleFav(s.dataset.star);
-    s.setAttribute('aria-pressed', String(favs().includes(s.dataset.star)));
+    s.setAttribute('aria-pressed', String(starFolder().items.includes(s.dataset.star)));
     return;
   }
   const b = e.target.closest('button.open');
@@ -3441,6 +3452,7 @@ $('plDlg').addEventListener('click', e => {
 });
 
 // ---------- 자동 폴더(저점공략·추세돌파·주목)의 코인을 내 폴더에 담기 ----------
+const fOf = i => (i === SUB_FI ? SHR : state.folders[i]); // SUBRO 폴더는 운영자만 바꿀 수 있음
 const favIn = code => state.folders.some(f => f.items.includes(code));
 const STAR_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 function favBtn(code) {
@@ -3459,7 +3471,7 @@ function favBar(text, acts) {
   clearTimeout(favT); favT = setTimeout(() => { $('favBar').hidden = true; }, 6000);
 }
 function favAdd(codes, fi) {
-  const f = state.folders[fi], add = codes.filter(c => !f.items.includes(c));
+  const f = fOf(fi), add = codes.filter(c => !f.items.includes(c));
   store.set('favTo', String(fi));
   if (!add.length) { favUndo = null; favSaved(); favBar(`이미 '${f.name}'에 다 들어 있어요`, {}); return; }
   favUndo = { fi, add };
@@ -3477,10 +3489,10 @@ function favOpen(codes, moving = false) {
 }
 function favList() {
   const one = favCodes.length === 1;
-  $('favList').innerHTML = tabList().filter(i => i < AUTO_FI).map(i => {
-    const f = state.folders[i];
+  $('favList').innerHTML = tabList().filter(i => i < AUTO_FI || (i === SUB_FI && SHR.key)).map(i => {
+    const f = fOf(i);
     const on = one && f.items.includes(favCodes[0]);
-    return `<button data-favfi="${i}" ${one ? `aria-pressed="${on}"` : ''} style="--fc:${fColor(i)}"><span class="flag" aria-hidden="true"></span><b>${esc(f.name)}</b><small>${f.items.length}개</small><em>${on ? '✓ 담김' : '담기'}</em></button>`;
+    return `<button data-favfi="${i}" ${one ? `aria-pressed="${on}"` : ''} style="--fc:${i === SUB_FI ? '#ffc93c' : fColor(i)}"><span class="flag" aria-hidden="true"></span><b>${esc(f.name)}</b><small>${f.items.length}개${i === SUB_FI ? ' · 모두에게 보임' : ''}</small><em>${on ? '✓ 담김' : '담기'}</em></button>`;
   }).join('') + '<button data-favnew class="favnew">+ 새 폴더 만들어 담기</button>';
 }
 $('wl').addEventListener('click', e => {
@@ -3494,7 +3506,7 @@ $('favAll').addEventListener('click', () => favOpen([...favs()]));
 $('favMove').addEventListener('click', () => favOpen(favCodes, !!favUndo));
 $('favUndo').addEventListener('click', () => {
   if (!favUndo) return;
-  const f = state.folders[favUndo.fi];
+  const f = fOf(favUndo.fi);
   f.items = f.items.filter(c => !favUndo.add.includes(c));
   favUndo = null; favSaved(); favBar('되돌렸어요', {});
 });
@@ -3508,15 +3520,102 @@ $('favDlg').addEventListener('click', async e => {
   if (favMoving && favUndo) {
     $('favDlg').close();
     if (i === favUndo.fi) return;
-    const from = state.folders[favUndo.fi];
+    const from = fOf(favUndo.fi);
     from.items = from.items.filter(c => !favUndo.add.includes(c));
     favAdd(favCodes, i);
     return;
   }
-  const it = state.folders[i].items, k = it.indexOf(favCodes[0]);
+  const it = fOf(i).items, k = it.indexOf(favCodes[0]);
   if (k >= 0) it.splice(k, 1); else { it.push(favCodes[0]); store.set('favTo', String(i)); loadTickers(favCodes); }
   favSaved(); favList();
 });
+// ---------- 'SUBRO' 폴더: 운영자가 등록하고 모두가 같이 봄. 목록은 중계 서버에 저장 ----------
+// 운영자 확인은 서버가 함(비밀번호는 Cloudflare에만 있음). 이 기기에는 서버가 준 확인표만 저장
+const SHR_URL = DEFAULT_PROXY + '/v1/shared';
+var shrT = null, shrBusy = false, shrAt = 0;
+const shrPost = (p, body, keep) => fetch(SHR_URL + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: !!keep });
+const shrDirty = () => SHR.items.join() !== SHR.sent;
+function shrApply(o) {
+  SHR.items = cleanList(o.items); SHR.v = +o.v || 0; SHR.sent = SHR.items.join();
+  store.set('shared', JSON.stringify({ items: SHR.items, v: SHR.v }));
+}
+function shrRefresh() {
+  if (state.fi === SUB_FI) { renderWatch(); renderStar(); resubscribe(); loadTickers(SHR.items); prefetchFavs(); } else renderFolders();
+}
+async function shrLoad(force) {
+  if (shrBusy || !navigator.onLine || Date.now() - shrAt < (force ? 5000 : 60000)) return;
+  shrAt = Date.now();
+  try {
+    const r = await fetch(SHR_URL);
+    if (!r.ok) { SHR.ready = false; return; }
+    const o = await r.json();
+    SHR.ready = !!o.ready;
+    // 끌거나 편집하는 중, 아직 저장 전인 변경이 있을 때는 덮어쓰지 않음
+    if (shrBusy || shrDirty() || !(o.v > SHR.v) || (state.fi === SUB_FI && (state.editing || G.li))) return;
+    shrApply(o); shrRefresh();
+  } catch {}
+}
+// saveFolders가 부름: SUBRO 목록이 바뀌었으면 잠시 뒤 서버에 저장
+function shrChanged() {
+  if (!SHR.key || !shrDirty()) return;
+  clearTimeout(shrT); shrT = setTimeout(shrSave, 900);
+}
+async function shrSave() {
+  clearTimeout(shrT); shrT = null;
+  if (shrBusy) { shrT = setTimeout(shrSave, 900); return; }
+  if (!SHR.key || !shrDirty()) return;
+  if (SHR.items.length > 50) { SHR.items.length = 50; showToast('SUBRO 폴더에는 50개까지 담을 수 있어요', 3000); shrRefresh(); }
+  shrBusy = true;
+  const items = SHR.items.slice();
+  try {
+    const r = await shrPost('/set', { token: SHR.key, items, v: SHR.v }), o = await r.json();
+    if (r.ok) {
+      SHR.v = o.v; SHR.sent = items.join(); store.set('shared', JSON.stringify({ items, v: o.v }));
+      showToast('SUBRO 폴더에 저장했어요. 모두에게 보여요', 2000);
+      if (state.fi === SUB_FI) shrNote();
+    } else if (r.status === 409) { shrApply(o); state.editing = false; shrRefresh(); showToast('다른 기기에서 바꾼 목록을 불러왔어요. 방금 바꾼 것은 다시 해 주세요', 4500); }
+    else if (r.status === 401) { SHR.key = ''; store.del('shrKey'); SHR.v = 0; SHR.items = SHR.sent ? SHR.sent.split(',') : []; state.editing = false; shrAt = 0; shrRefresh(); showToast('운영자 확인이 풀렸어요. 설정에서 다시 로그인해 주세요', 4500); }
+    else throw new Error('server');
+  } catch { showToast('SUBRO 폴더를 아직 저장하지 못했어요. 다시 시도할게요', 3000); shrT = setTimeout(shrSave, 10000); }
+  shrBusy = false;
+  if (shrDirty() && !shrT) shrChanged();
+}
+function shrNote() {
+  $('shrNote').hidden = state.fi !== SUB_FI;
+  if (state.fi !== SUB_FI) return;
+  $('shrNote').innerHTML = SHR.key ? '<b>운영자 모드</b> · 여기서 넣고 빼고 옮기면 <b>모두의 화면이 바뀌어요.</b> 길게 눌러 끌면 순서, 왼쪽으로 밀면 삭제'
+    : `<b>모두가 같이 보는 목록</b>이에요${SHR.v ? ` (${trkWhen(SHR.v)} 변경)` : ''}. 사라는 뜻은 아니에요. ☆를 누르면 내 폴더에 담겨요.`;
+}
+function shrInfo(msg) {
+  $('shrLogin').hidden = !!SHR.key; $('shrOut').hidden = !SHR.key;
+  $('shrMsg').textContent = msg || (SHR.key ? '이 기기는 운영자예요. SUBRO 폴더를 바꾸면 모두에게 보여요.' : SHR.ready === false ? '아직 서버에 운영자 비밀번호가 없어요.' : 'SUBRO 폴더를 관리하는 사람만 로그인해요.');
+}
+async function shrLogin() {
+  const pw = $('shrPw').value.trim();
+  if (!pw) return;
+  $('shrGo').disabled = true; shrInfo('확인하는 중…');
+  let msg = '';
+  try {
+    const r = await shrPost('/login', { pw }), o = await r.json().catch(() => ({}));
+    if (r.ok && o.token) {
+      SHR.key = o.token; store.set('shrKey', o.token); $('shrPw').value = '';
+      shrAt = 0; await shrLoad(true); shrRefresh();
+      msg = '로그인했어요. 이제 SUBRO 폴더를 바꿀 수 있어요.';
+    } else msg = r.status === 401 ? '비밀번호가 달라요.' : r.status === 429 ? '여러 번 틀렸어요. 10분 뒤에 다시 해 주세요.' : r.status === 404 ? '아직 서버에 운영자 비밀번호가 없어요.' : '서버에 연결하지 못했어요.';
+  } catch { msg = '서버에 연결하지 못했어요.'; }
+  $('shrGo').disabled = false; shrInfo(msg);
+}
+$('shrGo').addEventListener('click', shrLogin);
+$('shrPw').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); shrLogin(); } });
+$('shrOut').addEventListener('click', () => { if (shrDirty()) { shrInfo('아직 저장 중이에요. 잠시 뒤에 눌러 주세요.'); return; } SHR.key = ''; store.del('shrKey'); state.editing = false; shrRefresh(); shrInfo(); });
+$('settings').addEventListener('click', () => { shrInfo(); shrLoad(true).then(() => { if (!SHR.key) shrInfo(); }); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') { shrLoad(); return; }
+  // 바꾸자마자 앱을 닫아도 저장되게
+  if (shrT && SHR.key && shrDirty() && !shrBusy) { clearTimeout(shrT); shrT = null; const items = SHR.items.slice(); shrPost('/set', { token: SHR.key, items, v: SHR.v }, true).then(r => r.ok && r.json()).then(o => { if (o) { SHR.v = o.v; SHR.sent = items.join(); store.set('shared', JSON.stringify({ items, v: o.v })); } }).catch(() => {}); }
+});
+setTimeout(shrLoad, 1200);
+setInterval(() => { if (document.visibilityState === 'visible') shrLoad(); }, 120000);
 // ---------- 코인 속성: CoinGecko 분류를 앱에 담아 둠(2026-12-27 기준, 업비트 원화 종목) ----------
 // 앞에 있는 속성일수록 먼저 보여 줌
 var TAG_INFO = {
@@ -5082,7 +5181,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 66';
+$('ver').textContent = '버전 67';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

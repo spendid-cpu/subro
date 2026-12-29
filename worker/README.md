@@ -10,6 +10,12 @@
 
 `alerts.js`가 맡아요. 가격 알림이 하나라도 있으면 20초마다 가격을 확인하고, 닿으면 휴대폰으로 푸시를 보내요. 저장소(Durable Object)와 푸시 서명 키는 배포할 때와 처음 쓸 때 자동으로 만들어져서 따로 넣을 비밀값이 없어요. 저장하는 것은 브라우저의 푸시 주소와 알림 가격뿐이에요.
 
+## SUBRO 폴더(모두가 같이 보는 목록)
+
+운영자만 목록을 바꾸고 모두가 같은 목록을 봐요. 운영자 비밀번호는 Cloudflare에만 넣어요(코드나 저장소에 적지 마세요).
+
+**Settings → Variables and Secrets → Add** → Type `Secret`, 이름 `OWNER_KEY`, 값은 10자 이상. 비밀번호를 바꾸면 이미 로그인한 기기는 모두 풀려요. 설정하기 전에는 아무도 목록을 바꿀 수 없어요.
+
 ## 방법 1: GitHub 저장소 연결 (추천, 한 번만)
 
 1. https://dash.cloudflare.com → **Workers & Pages** → `subro-proxy`
