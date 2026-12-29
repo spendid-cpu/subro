@@ -4039,7 +4039,7 @@ function drawLoad() {
   dcv.dataset.dirty = 1;
   dctx.save(); dctx.setTransform(1, 0, 0, 1, 0, 0); dctx.clearRect(0, 0, dcv.width, dcv.height); dctx.restore();
 }
-function drawSave() { store.set('draw:' + DRAW.code, JSON.stringify(DRAW.items)); alertIndex(DRAW.code, DRAW.items); }
+function drawSave() { store.set('draw:' + DRAW.code, JSON.stringify(DRAW.items)); alertIndex(DRAW.code, DRAW.items); pushSoon(); }
 
 const dcv = document.createElement('canvas');
 dcv.className = 'drawcv';
@@ -4406,15 +4406,16 @@ function alertTick(code, price) {
   if (code === DRAW.code) { DRAW.items = left; DRAW.sel = -1; drawUi(); dcv.dataset.dirty = 1; }
   store.set('draw:' + code, JSON.stringify(left));
   alertIndex(code, left);
+  pushSoon();
   const up = price > prev;
-  notify(`${labelOf(code)} ${up ? '▲ 위로' : '▼ 아래로'} ${fmtP(code, hit[0])} 돌파`, `지금 ${fmtP(code, price)}`, code);
+  notify(`${labelOf(code)} ${up ? '▲ 위로' : '▼ 아래로'} ${fmtP(code, hit[0])} 돌파`, `지금 ${fmtP(code, price)}`, code, `subro-al-${code}-${hit[0]}`); // 서버 푸시와 같은 이름표라 두 번 쌓이지 않음
 }
 // 알림 보내기: 화면 안내 + 진동 + (허락했으면) 휴대폰 알림
-function notify(title, body, code) {
+function notify(title, body, code, tag) {
   showToast('🔔 ' + title, 6000);
   try { navigator.vibrate && navigator.vibrate([180, 80, 180]); } catch {}
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  const opts = { body, tag: 'subro-' + (code || 'x') + '-' + Date.now(), icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { code } };
+  const opts = { body, tag: tag || 'subro-' + (code || 'x') + '-' + Date.now(), icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { code } };
   navigator.serviceWorker?.getRegistration().then(r => (r ? r.showNotification(title, opts) : new Notification(title, opts))).catch(() => { try { new Notification(title, opts); } catch {} });
 }
 function askNotify() {
@@ -4474,6 +4475,104 @@ async function chartShot() {
   return 'saved';
 }
 $('shot').addEventListener('click', () => { chartShot().catch(() => showToast('캡처하지 못했어요', 2000)); });
+// ---------- 앱을 꺼도 오는 가격 알림(웹 푸시) ----------
+// 중계 서버가 대신 가격을 지켜봄. 보내는 것은 이 브라우저의 푸시 주소와 알림 가격뿐
+var PUSH = { on: store.get('push', '') === '1', state: '', t: null, busy: false, again: false };
+const PUSH_URL = DEFAULT_PROXY + '/v1/push/';
+const pushCan = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const pushPost = (p, body, keep) => fetch(PUSH_URL + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: !!keep });
+const pushList = () => Object.entries(ALERTS).flatMap(([c, ps]) => ps.map(p => { const x = state.tickers[c]?.price; return { c, p, s: x > 0 ? (p >= x ? 1 : -1) : 0 }; }));
+async function pushSub(ask) {
+  const reg = await navigator.serviceWorker.ready, r = await fetch(PUSH_URL + 'key');
+  if (r.status === 404) throw new Error('soon');
+  if (!r.ok) throw new Error('server');
+  const info = await r.json();
+  const key = Uint8Array.from(atob(info.key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  let s = await reg.pushManager.getSubscription();
+  // 서버 키가 바뀌었으면 새로 등록
+  const old = s && s.options && s.options.applicationServerKey && new Uint8Array(s.options.applicationServerKey);
+  if (old && (old.length !== key.length || old.some((v, i) => v !== key[i]))) { await s.unsubscribe(); s = null; }
+  if (!s) {
+    if (Notification.permission !== 'granted' && !(ask && (await Notification.requestPermission()) === 'granted')) throw new Error('denied');
+    s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  }
+  PUSH.sub = s.toJSON();
+  return PUSH.sub;
+}
+// 꺼져 있는 동안 울린 알림의 선을 차트에서 지움
+function pushFired(list) {
+  const by = {};
+  for (const f of list || []) if (f && CODE_RE.test(f.c) && f.p > 0) (by[f.c] = by[f.c] || []).push(f.p);
+  let n = 0;
+  for (const [code, ps] of Object.entries(by)) {
+    let items; try { items = code === DRAW.code ? DRAW.items : JSON.parse(store.get('draw:' + code, '[]')) || []; } catch { continue; }
+    const left = items.filter(it => !(it.type === 'alert' && ps.includes(it.pts[0].p)));
+    if (left.length === items.length) continue;
+    n += items.length - left.length;
+    if (code === DRAW.code) { DRAW.items = left; DRAW.sel = -1; drawUi(); dcv.dataset.dirty = 1; }
+    store.set('draw:' + code, JSON.stringify(left));
+    if (left.some(it => it.type === 'alert')) ALERTS[code] = left.filter(it => it.type === 'alert').map(it => it.pts[0].p); else delete ALERTS[code];
+  }
+  return n;
+}
+async function pushSync(ask) {
+  if (!PUSH.on || !pushCan()) return;
+  if (PUSH.busy) { PUSH.again = true; return; }
+  PUSH.busy = true;
+  try {
+    const sub = ask || !PUSH.sub ? await pushSub(ask) : PUSH.sub;
+    const r = await pushPost('sync', { sub, alerts: pushList() });
+    if (!r.ok) throw new Error('server');
+    const o = await r.json(), n = pushFired(o.fired);
+    PUSH.state = 'ok'; PUSH.count = o.count;
+    if (n) showToast(`🔔 앱이 꺼져 있는 동안 가격 알림 ${n}개가 울렸어요`, 4000);
+  } catch (e) { PUSH.state = ['soon', 'denied'].includes(e.message) ? e.message : 'fail'; PUSH.sub = null; }
+  PUSH.busy = false;
+  pushInfo();
+  if (PUSH.again) { PUSH.again = false; pushSoon(); }
+}
+function pushSoon() { if (!PUSH.on) return; clearTimeout(PUSH.t); PUSH.t = setTimeout(() => { PUSH.t = null; pushSync(); }, 1200); }
+function pushInfo(msg) {
+  const el = $('pushMsg');
+  $('pushOn').checked = PUSH.on;
+  $('pushTest').hidden = !(PUSH.on && PUSH.state === 'ok');
+  el.textContent = msg || (!pushCan() ? '이 브라우저는 지원하지 않아요. 아이폰은 홈 화면에 추가한 뒤에 켤 수 있어요.'
+    : !PUSH.on ? '켜면 앱을 완전히 닫아도 🔔 가격 알림이 와요.'
+    : PUSH.state === 'ok' ? `켜져 있어요. 서버가 알림 ${PUSH.count}개를 20초마다 확인해요.`
+    : PUSH.state === 'soon' ? '알림 서버를 준비하는 중이에요. 준비되면 켤 수 있어요.'
+    : PUSH.state === 'denied' ? '휴대폰에서 알림이 막혀 있어요. 브라우저 설정에서 이 사이트의 알림을 허용해 주세요.'
+    : PUSH.state === 'fail' ? '알림 서버에 연결하지 못했어요. 앱을 켜 둔 동안의 알림은 그대로 울려요.' : '확인하는 중…');
+}
+$('pushOn').addEventListener('change', async e => {
+  if (e.target.checked) {
+    if (!pushCan()) { pushInfo(); return; }
+    PUSH.on = true; PUSH.state = ''; pushInfo();
+    await pushSync(true);
+    if (PUSH.state !== 'ok') PUSH.on = false;
+    store.set('push', PUSH.on ? '1' : '');
+    $('pushOn').checked = PUSH.on;
+  } else {
+    PUSH.on = false; store.set('push', ''); clearTimeout(PUSH.t); PUSH.t = null; pushInfo();
+    try {
+      const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+      if (s) { await pushPost('off', { sub: s.toJSON() }).catch(() => {}); await s.unsubscribe(); }
+    } catch {}
+    PUSH.sub = null;
+  }
+});
+$('pushTest').addEventListener('click', async () => {
+  pushInfo('시험 알림을 보내는 중…');
+  try { const o = await (await pushPost('test', { sub: PUSH.sub })).json(); pushInfo(o.result === 'ok' ? '보냈어요. 몇 초 안에 휴대폰 위쪽에 알림이 떠요.' : o.error === 'slow down' ? '조금 뒤에 다시 눌러 주세요.' : '보내지 못했어요. 껐다가 다시 켜 보세요.'); } catch { pushInfo('서버에 연결하지 못했어요.'); }
+});
+// 앱을 켜 둔 채로 서버 알림이 먼저 오면 선만 지움
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data && e.data.fired) { pushFired([e.data.fired]); pushSoon(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') { pushSoon(); return; }
+  // 알림을 긋자마자 앱을 닫아도 서버에 전해지게
+  if (PUSH.on && PUSH.t && PUSH.sub) { clearTimeout(PUSH.t); PUSH.t = null; pushPost('sync', { sub: PUSH.sub, alerts: pushList() }, true).then(r => r.json()).then(o => pushFired(o.fired)).catch(() => {}); }
+});
+$('settings').addEventListener('click', () => pushInfo());
+if (PUSH.on) setTimeout(pushSync, 4000); // 시세를 받은 뒤라야 위·아래 방향을 앎
 // ---------- 가상매매: 가상 잔고로 롱·숏 연습(레버리지 1~20배, 수수료 업비트 0.05%·바이낸스 0.04%) ----------
 const PFEE = { upbit: 0.0005, binance: 0.0004 };
 const PSEED = { KRW: 10000000, USDT: 10000 };
@@ -4857,7 +4956,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 64';
+$('ver').textContent = '버전 65';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

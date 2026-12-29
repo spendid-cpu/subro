@@ -1,0 +1,185 @@
+// 앱이 꺼져 있어도 오는 가격 알림(웹 푸시)
+// - 알림이 하나라도 있으면 20초마다 가격을 확인하고, 닿으면 휴대폰으로 푸시를 보냄. 없으면 아무 일도 하지 않음
+// - 푸시 서명 키는 처음 쓸 때 스스로 만들어 이 저장소(Durable Object) 안에만 보관. 따로 넣을 비밀값이 없음
+// - 저장하는 것: 푸시 받을 주소(브라우저가 만든 임의의 주소)와 알림 가격뿐. 이름·이메일·계좌 정보는 받지 않음
+import { DurableObject } from 'cloudflare:workers';
+
+const EVERY = 20000, MAX_DEV = 300, MAX_AL = 50, MAX_BODY = 16000, TTL = 3600;
+const CODE = /^(KRW-[A-Z0-9]{1,15}|BN:[A-Z0-9]{2,20}USDT)$/;
+// 푸시 회사 주소만 허용(아무 주소로나 요청을 보내게 하지 못하도록)
+const PUSH_HOST = /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)$/;
+const SITE = 'https://spendid-cpu.github.io/subro/';
+
+const te = new TextEncoder();
+const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64 = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const cat = (...a) => { const o = new Uint8Array(a.reduce((s, x) => s + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+async function hkdf(salt, ikm, info, len) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, len * 8));
+}
+// RFC 8291: 받는 기기만 풀 수 있게 내용을 암호화
+async function seal(text, p256dh, auth) {
+  const ua = unb64(p256dh), me = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const pub = new Uint8Array(await crypto.subtle.exportKey('raw', me.publicKey));
+  const peer = await crypto.subtle.importKey('raw', ua, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const sec = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: peer }, me.privateKey, 256));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const ikm = await hkdf(unb64(auth), sec, cat(te.encode('WebPush: info\0'), ua, pub), 32);
+  const cek = await hkdf(salt, ikm, te.encode('Content-Encoding: aes128gcm\0'), 16);
+  const iv = await hkdf(salt, ikm, te.encode('Content-Encoding: nonce\0'), 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, cat(te.encode(text), new Uint8Array([2]))));
+  return cat(salt, new Uint8Array([0, 0, 16, 0, pub.length]), pub, body);
+}
+
+const nameOf = c => (c.startsWith('BN:') ? c.slice(3) + '.P' : c.slice(4));
+const fmt = p => p.toLocaleString('en-US', { maximumFractionDigits: p >= 1000 ? 2 : p >= 1 ? 4 : 8 });
+
+export class AlertHub extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+      CREATE TABLE IF NOT EXISTS dev (id TEXT PRIMARY KEY, ep TEXT, p256dh TEXT, auth TEXT, at INTEGER, test INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS al (dev TEXT, code TEXT, price REAL, side INTEGER, PRIMARY KEY (dev, code, price));
+      CREATE TABLE IF NOT EXISTS fired (dev TEXT, code TEXT, price REAL, at INTEGER);`);
+  }
+  one(q, ...a) { return this.sql.exec(q, ...a).toArray()[0]; }
+  meta(k) { return this.one('SELECT v FROM meta WHERE k = ?', k)?.v; }
+  put(k, v) { this.sql.exec('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', k, String(v)); }
+  async keys() {
+    if (!this.vapid) {
+      this.vapid = (async () => {
+        let j = this.meta('vapid');
+        if (!j) {
+          const k = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+          j = JSON.stringify({ priv: await crypto.subtle.exportKey('jwk', k.privateKey), pub: b64(await crypto.subtle.exportKey('raw', k.publicKey)) });
+          this.put('vapid', j);
+        }
+        const o = JSON.parse(j);
+        return { pub: o.pub, priv: await crypto.subtle.importKey('jwk', o.priv, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']) };
+      })();
+      this.vapid.catch(() => { this.vapid = null; });
+    }
+    return this.vapid;
+  }
+  drop(id) { for (const t of ['al', 'fired']) this.sql.exec(`DELETE FROM ${t} WHERE dev = ?`, id); this.sql.exec('DELETE FROM dev WHERE id = ?', id); }
+  async push(d, msg) {
+    const { pub, priv } = await this.keys(), u = new URL(d.ep);
+    const head = b64(te.encode('{"typ":"JWT","alg":"ES256"}')) + '.' + b64(te.encode(JSON.stringify({ aud: u.origin, exp: Math.floor(Date.now() / 1000) + 6 * 3600, sub: SITE })));
+    const sig = b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, priv, te.encode(head)));
+    const body = await seal(JSON.stringify(msg), d.p256dh, d.auth);
+    for (let i = 0; i < 2; i++) {
+      let r;
+      try {
+        r = await fetch(d.ep, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000), headers: { Authorization: `vapid t=${head}.${sig}, k=${pub}`, 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(TTL), Urgency: 'high' }, body });
+        await r.body?.cancel();
+      } catch { continue; }
+      if (r.status === 404 || r.status === 410) { this.drop(d.id); return 'gone'; } // 앱을 지웠거나 알림을 끈 기기
+      if (r.ok) return 'ok';
+      if (r.status < 500 && r.status !== 429) return 'fail ' + r.status;
+    }
+    return 'fail';
+  }
+  async arm() {
+    const has = this.one('SELECT 1 AS x FROM al LIMIT 1'), at = await this.ctx.storage.getAlarm();
+    if (has && at == null) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    if (!has && at != null) await this.ctx.storage.deleteAlarm();
+  }
+
+  async fetch(req) {
+    const J = (o, s = 200) => Response.json(o, { status: s });
+    const path = new URL(req.url).pathname;
+    if (path === '/v1/push/key') return J({ key: (await this.keys()).pub, last: +(this.meta('last') || 0), bn: this.meta('bn') || '' });
+    const text = await req.text();
+    if (text.length > MAX_BODY) return J({ error: 'too big' }, 413);
+    let o; try { o = JSON.parse(text); } catch { return J({ error: 'bad json' }, 400); }
+    const s = o && o.sub;
+    let ok = false;
+    try { const u = new URL(s.endpoint); ok = u.protocol === 'https:' && !u.port && PUSH_HOST.test(u.hostname) && s.endpoint.length < 1000 && unb64(s.keys.p256dh).length === 65 && unb64(s.keys.auth).length === 16; } catch {}
+    if (!ok) return J({ error: 'bad subscription' }, 400);
+    const id = b64(await crypto.subtle.digest('SHA-256', te.encode(s.endpoint)));
+    if (path === '/v1/push/off') { this.drop(id); await this.arm(); return J({ ok: true }); }
+    const had = this.one('SELECT id, test FROM dev WHERE id = ?', id);
+    if (path === '/v1/push/test') {
+      if (!had) return J({ error: 'unknown' }, 404);
+      if (Date.now() - had.test < 5000) return J({ error: 'slow down' }, 429);
+      this.sql.exec('UPDATE dev SET test = ? WHERE id = ?', Date.now(), id);
+      return J({ result: await this.push({ id, ep: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth }, { title: '알림이 잘 와요 👍', body: '이제 앱을 꺼도 가격 알림을 보내 드려요.', tag: 'subro-test' }) });
+    }
+    if (path !== '/v1/push/sync') return J({ error: 'not found' }, 404);
+    const want = new Map();
+    for (const a of Array.isArray(o.alerts) ? o.alerts.slice(0, MAX_AL) : []) if (a && CODE.test(a.c) && typeof a.p === 'number' && a.p > 0 && Number.isFinite(a.p)) want.set(a.c + '|' + a.p, { c: a.c, p: a.p, s: a.s === 1 || a.s === -1 ? a.s : 0 });
+    if (!had && this.one('SELECT COUNT(*) AS n FROM dev').n >= MAX_DEV) {
+      // 자리가 모자라면 알림 없이 가장 오래된 기기를 지움
+      const old = this.one('SELECT id FROM dev WHERE id NOT IN (SELECT dev FROM al) ORDER BY at LIMIT 1');
+      if (!old) return J({ error: 'full' }, 503);
+      this.drop(old.id);
+    }
+    this.sql.exec('INSERT INTO dev (id, ep, p256dh, auth, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, at = excluded.at', id, s.endpoint, s.keys.p256dh, s.keys.auth, Date.now());
+    // 꺼져 있는 동안 울린 것은 알려 주고, 앱이 아직 모르고 다시 보낸 것은 되살리지 않음
+    const fired = this.sql.exec('SELECT code AS c, price AS p, at FROM fired WHERE dev = ? ORDER BY at', id).toArray();
+    this.sql.exec('DELETE FROM fired WHERE dev = ?', id);
+    for (const f of fired) want.delete(f.c + '|' + f.p);
+    for (const r of this.sql.exec('SELECT code, price FROM al WHERE dev = ?', id).toArray()) if (!want.has(r.code + '|' + r.price)) this.sql.exec('DELETE FROM al WHERE dev = ? AND code = ? AND price = ?', id, r.code, r.price);
+    // 이미 지켜보던 알림의 방향은 그대로 둠
+    for (const a of want.values()) this.sql.exec('INSERT INTO al (dev, code, price, side) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', id, a.c, a.p, a.s);
+    await this.arm();
+    return J({ ok: true, fired, count: want.size });
+  }
+
+  async prices(codes) {
+    const out = {}, get = async u => { const r = await fetch(u, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) }); if (!r.ok) { await r.body?.cancel(); throw new Error(r.status); } return r.json(); };
+    const up = codes.filter(c => c.startsWith('KRW-')).sort(), bn = codes.filter(c => c.startsWith('BN:')).sort();
+    const jobs = [];
+    if (up.length) jobs.push((async () => {
+      let rows;
+      // 상장 폐지된 종목이 섞이면 전체가 거절되므로 그때는 원화 시장 전체를 받음
+      try { if (up.length > 80) throw 0; rows = await get('https://api.upbit.com/v1/ticker?markets=' + up.join(',')); } catch { rows = await get('https://api.upbit.com/v1/ticker/all?quote_currencies=KRW'); }
+      for (const r of rows) if (r.trade_price > 0) out[r.market] = r.trade_price;
+    })());
+    if (bn.length) jobs.push((async () => {
+      try {
+        const rows = bn.length <= 5 ? await Promise.all(bn.map(c => get('https://fapi.binance.com/fapi/v1/ticker/price?symbol=' + c.slice(3)))) : await get('https://fapi.binance.com/fapi/v1/ticker/price');
+        for (const r of rows) if (+r.price > 0) out['BN:' + r.symbol] = +r.price;
+        this.bn('futures');
+      } catch {
+        // 바이낸스 선물이 서버 위치 때문에 막히면 바이낸스 공개 현물 시세로 대신함
+        let n = 0;
+        await Promise.all(bn.slice(0, 20).map(async c => {
+          const m = c.slice(3).match(/^(1000+)?(.+)$/);
+          try { const r = await get('https://data-api.binance.vision/api/v3/ticker/price?symbol=' + m[2]); if (+r.price > 0) { out[c] = +(r.price * (m[1] ? +m[1] : 1)).toPrecision(12); n++; } } catch {}
+        }));
+        this.bn(n ? 'spot' : 'blocked');
+      }
+    })());
+    await Promise.allSettled(jobs);
+    return out;
+  }
+  bn(v) { if (this.bnWas !== v) { this.bnWas = v; this.put('bn', v); } }
+
+  async alarm() {
+    // 도중에 실패해도 다음 확인은 이어지도록 먼저 예약
+    await this.ctx.storage.setAlarm(Date.now() + EVERY);
+    const codes = this.sql.exec('SELECT DISTINCT code FROM al LIMIT 400').toArray().map(r => r.code);
+    if (!codes.length) { await this.ctx.storage.deleteAlarm(); return; }
+    const px = await this.prices(codes);
+    if (Object.keys(px).length) this.put('last', Date.now());
+    const jobs = [];
+    for (const a of this.sql.exec('SELECT dev, code, price, side FROM al').toArray()) {
+      const p = px[a.code];
+      if (!p) continue;
+      if (!a.side) { this.sql.exec('UPDATE al SET side = ? WHERE dev = ? AND code = ? AND price = ?', a.price >= p ? 1 : -1, a.dev, a.code, a.price); if (a.price !== p) continue; }
+      if (a.side === 1 ? p < a.price : a.side === -1 ? p > a.price : false) continue;
+      if (jobs.length >= 25) break; // 한 번에 보낼 수 있는 요청 수 한도. 남은 것은 20초 뒤에
+      // 먼저 지우고 보냄: 같은 알림이 두 번 울리지 않게
+      this.sql.exec('DELETE FROM al WHERE dev = ? AND code = ? AND price = ?', a.dev, a.code, a.price);
+      this.sql.exec('INSERT INTO fired (dev, code, price, at) VALUES (?, ?, ?, ?)', a.dev, a.code, a.price, Date.now());
+      const d = this.one('SELECT id, ep, p256dh, auth FROM dev WHERE id = ?', a.dev);
+      if (d) jobs.push(this.push(d, { title: `${nameOf(a.code)} ${a.side === -1 ? '▼ 아래로' : '▲ 위로'} ${fmt(a.price)} 도달`, body: `지금 ${fmt(p)}${a.code.startsWith('BN:') && this.bnWas === 'spot' ? ' (현물 시세 기준)' : ''}`, tag: `subro-al-${a.code}-${a.price}`, code: a.code, price: a.price }));
+    }
+    await Promise.allSettled(jobs);
+    await this.arm();
+  }
+}

@@ -2,6 +2,8 @@
 // 업비트는 브라우저 요청(Origin 헤더 포함)을 10초에 1번만 받아 줘서, 이 Worker가 대신 요청하고 결과를 돌려줌.
 // 시세 조회용 공개 API 세 가지만 통과시키고, 허용한 사이트에서 온 요청만 받음.
 
+export { AlertHub } from './alerts.js'; // 앱을 꺼도 오는 가격 알림
+
 const UPSTREAM = 'https://api.upbit.com';
 
 // 이 사이트들에서 온 요청만 받음. 다른 곳에 앱을 올리면 여기에 주소를 추가
@@ -33,7 +35,7 @@ export default {
     const allowed = ALLOW_ORIGINS.includes(origin) || isLocal(origin);
     const cors = {
       'Access-Control-Allow-Origin': allowed ? origin : ALLOW_ORIGINS[0],
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Accept, Content-Type',
       'Access-Control-Max-Age': '86400',
       'Vary': 'Origin',
@@ -42,6 +44,17 @@ export default {
       new Response(body, { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...cors, ...extra } });
 
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    // 가격 알림: 저장소 하나(AlertHub)가 모두 맡음
+    const p0 = new URL(req.url).pathname;
+    if (p0.startsWith('/v1/push/')) {
+      if (!allowed) return reply('{"error":"origin not allowed"}', 403);
+      if (!env.ALERTS) return reply('{"error":"not ready"}', 404);
+      if (req.method !== (p0 === '/v1/push/key' ? 'GET' : 'POST')) return reply('{"error":"method not allowed"}', 405);
+      try {
+        const r = await env.ALERTS.get(env.ALERTS.idFromName('main'), { locationHint: 'apac' }).fetch(req);
+        return reply(await r.text(), r.status, { 'Cache-Control': 'no-store' });
+      } catch { return reply('{"error":"unavailable"}', 503); }
+    }
     if (req.method !== 'GET') return reply('{"error":"method not allowed"}', 405);
 
     const url = new URL(req.url);

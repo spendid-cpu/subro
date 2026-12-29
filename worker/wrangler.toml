@@ -1,3 +1,13 @@
 name = "subro-proxy"
 main = "worker.js"
-compatibility_date = "2026-12-01"
+compatibility_date = "2026-08-01"
+workers_dev = true
+
+# 앱을 꺼도 오는 가격 알림. 배포할 때 저장소가 자동으로 만들어짐(따로 넣을 비밀값 없음)
+[[durable_objects.bindings]]
+name = "ALERTS"
+class_name = "AlertHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AlertHub"]

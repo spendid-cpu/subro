@@ -3,17 +3,19 @@
 업비트는 웹 브라우저에서 온 요청을 10초에 1번만 받아 줘요. 이 Worker가 대신 요청해 주면 그 제한이 없어져서, 차트 간격을 바꿀 때 기다리지 않아요.
 
 - 무료 요금제로 충분해요(하루 10만 요청).
-- 시세 조회용 공개 API(캔들, 현재가, 종목 목록)만 통과시켜요. 주문·계좌 같은 다른 주소는 막혀 있어요.
+- 시세 조회용 공개 API(캔들, 현재가, 종목 목록)와 가격 알림만 받아요. 주문·계좌 같은 다른 주소는 막혀 있어요.
 - `https://spendid-cpu.github.io`와 내 컴퓨터(localhost)에서 온 요청만 받아요. 다른 주소에 앱을 올리면 `worker.js`의 `ALLOW_ORIGINS`에 추가하세요.
 
-## 방법 1: 웹에서 붙여 넣기 (가장 쉬움)
+## 앱을 꺼도 오는 가격 알림
 
-1. https://dash.cloudflare.com 에 가입하고 로그인해요.
-2. 왼쪽 메뉴 **Workers & Pages** → **Create** → **Create Worker**(Hello World)를 눌러요.
-3. 이름을 `subro-proxy`로 정하고 **Deploy**를 눌러요.
-4. **Edit code**를 누르고, 기존 코드를 지운 뒤 이 폴더의 `worker.js` 내용을 통째로 붙여 넣고 **Deploy**를 눌러요.
-5. 화면에 나온 주소(`https://subro-proxy.○○○.workers.dev`)를 복사해요. 브라우저로 열었을 때 `{"ok":true,"name":"subro-proxy"}`가 보이면 성공이에요.
-6. SUBRO 앱 → 관심종목 화면 오른쪽 위 **설정(톱니바퀴)** → 주소를 붙여 넣고 **확인 후 저장**을 눌러요. "연결됐어요"가 나오면 끝이에요.
+`alerts.js`가 맡아요. 가격 알림이 하나라도 있으면 20초마다 가격을 확인하고, 닿으면 휴대폰으로 푸시를 보내요. 저장소(Durable Object)와 푸시 서명 키는 배포할 때와 처음 쓸 때 자동으로 만들어져서 따로 넣을 비밀값이 없어요. 저장하는 것은 브라우저의 푸시 주소와 알림 가격뿐이에요.
+
+## 방법 1: GitHub 저장소 연결 (추천, 한 번만)
+
+1. https://dash.cloudflare.com → **Workers & Pages** → `subro-proxy`
+2. **Settings** → **Builds** → **Connect** → GitHub 로그인 → 이 저장소 선택
+3. Production branch `main`, Build command 비움, Deploy command `npx wrangler deploy`, Root directory `worker`
+4. 저장하면 다음 커밋부터 자동으로 배포돼요. Worker 이름은 `wrangler.toml`의 `name`과 같아야 해요.
 
 ## 방법 2: 명령어(wrangler)
 
