@@ -3,7 +3,7 @@ main = "worker.js"
 compatibility_date = "2026-08-01"
 workers_dev = true
 
-# 앱을 꺼도 오는 가격 알림. 배포할 때 저장소가 자동으로 만들어짐(따로 넣을 비밀값 없음)
+# 앱을 꺼도 오는 가격 알림. 저장소는 배포할 때 자동으로 만들어짐(따로 넣을 비밀값 없음). 이 폴더는 GitHub 연결로 자동 배포됨
 [[durable_objects.bindings]]
 name = "ALERTS"
 class_name = "AlertHub"
