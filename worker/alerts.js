@@ -33,13 +33,22 @@ async function seal(text, p256dh, auth) {
   return cat(salt, new Uint8Array([0, 0, 16, 0, pub.length]), pub, body);
 }
 
+// [이름, 가격 받기(기본 이름, 바이낸스 이름, 배수)]. 1000PEPE처럼 묶음 단위인 종목은 다른 곳에선 1개 가격이라 배수를 곱함
+const BN_SRC = [
+  ['futures', async (g, b, sym) => +(await g('https://fapi.binance.com/fapi/v1/ticker/price?symbol=' + sym)).price],
+  ['www', async (g, b, sym) => +(await g('https://www.binance.com/fapi/v1/ticker/price?symbol=' + sym)).price],
+  ['okx', async (g, b, sym, k) => +(await g(`https://www.okx.com/api/v5/market/ticker?instId=${b}-USDT-SWAP`)).data[0].last * k],
+  ['gate', async (g, b, sym, k) => +(await g(`https://api.gateio.ws/api/v4/futures/usdt/tickers?contract=${b}_USDT`))[0].last * k],
+  ['spot', async (g, b, sym, k) => +(await g(`https://data-api.binance.vision/api/v3/ticker/price?symbol=${b}USDT`)).price * k],
+];
+const SRC_NOTE = { okx: ' (OKX 선물 시세 기준)', gate: ' (Gate 선물 시세 기준)', spot: ' (현물 시세 기준)' };
 const nameOf = c => (c.startsWith('BN:') ? c.slice(3) + '.P' : c.slice(4));
 const fmt = p => p.toLocaleString('en-US', { maximumFractionDigits: p >= 1000 ? 2 : p >= 1 ? 4 : 8 });
 
 export class AlertHub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.sql = ctx.storage.sql;
+    this.sql = ctx.storage.sql; this.skip = {}; this.via = {};
     this.sql.exec(`CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS dev (id TEXT PRIMARY KEY, ep TEXT, p256dh TEXT, auth TEXT, at INTEGER, test INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS al (dev TEXT, code TEXT, price REAL, side INTEGER, PRIMARY KEY (dev, code, price));
@@ -139,20 +148,23 @@ export class AlertHub extends DurableObject {
       try { if (up.length > 80) throw 0; rows = await get('https://api.upbit.com/v1/ticker?markets=' + up.join(',')); } catch { rows = await get('https://api.upbit.com/v1/ticker/all?quote_currencies=KRW'); }
       for (const r of rows) if (r.trade_price > 0) out[r.market] = r.trade_price;
     })());
+    // 바이낸스 선물이 서버 위치 때문에 막히면 아래 순서대로 다른 공개 시세를 씀. 받지 못한 종목만 다음 곳에서 찾음
     if (bn.length) jobs.push((async () => {
-      try {
-        const rows = bn.length <= 5 ? await Promise.all(bn.map(c => get('https://fapi.binance.com/fapi/v1/ticker/price?symbol=' + c.slice(3)))) : await get('https://fapi.binance.com/fapi/v1/ticker/price');
-        for (const r of rows) if (+r.price > 0) out['BN:' + r.symbol] = +r.price;
-        this.bn('futures');
-      } catch {
-        // 바이낸스 선물이 서버 위치 때문에 막히면 바이낸스 공개 현물 시세로 대신함
-        let n = 0;
-        await Promise.all(bn.slice(0, 20).map(async c => {
-          const m = c.slice(3).match(/^(1000+)?(.+)$/);
-          try { const r = await get('https://data-api.binance.vision/api/v3/ticker/price?symbol=' + m[2]); if (+r.price > 0) { out[c] = +(r.price * (m[1] ? +m[1] : 1)).toPrecision(12); n++; } } catch {}
+      const why = [];
+      let left = bn.slice(0, 12), via = '';
+      this.via = {};
+      for (const [name, one] of BN_SRC) {
+        if (this.skip[name] > Date.now()) continue; // 방금 막힌 곳은 10분 동안 건너뜀
+        let n = 0, err = '';
+        await Promise.all(left.map(async c => {
+          const m = c.slice(3, -4).match(/^(10{3,})?(.+)$/), k = m[1] ? +m[1] : 1;
+          try { const p = await one(get, m[2], c.slice(3), k); if (p > 0) { out[c] = +p.toPrecision(12); this.via[c] = name; n++; } } catch (e) { err = String(e.message || 'err').slice(0, 20); }
         }));
-        this.bn(n ? 'spot' : 'blocked');
+        if (n) via = via || name; else { why.push(name + ':' + (err || 'none')); if (/^(403|451|418|429)$/.test(err)) this.skip[name] = Date.now() + 600000; }
+        left = left.filter(c => !out[c]);
+        if (!left.length) break;
       }
+      this.bn((via || 'blocked') + (why.length ? ' (' + why.join(' ') + ')' : ''));
     })());
     await Promise.allSettled(jobs);
     return out;
@@ -177,7 +189,7 @@ export class AlertHub extends DurableObject {
       this.sql.exec('DELETE FROM al WHERE dev = ? AND code = ? AND price = ?', a.dev, a.code, a.price);
       this.sql.exec('INSERT INTO fired (dev, code, price, at) VALUES (?, ?, ?, ?)', a.dev, a.code, a.price, Date.now());
       const d = this.one('SELECT id, ep, p256dh, auth FROM dev WHERE id = ?', a.dev);
-      if (d) jobs.push(this.push(d, { title: `${nameOf(a.code)} ${a.side === -1 ? '▼ 아래로' : '▲ 위로'} ${fmt(a.price)} 도달`, body: `지금 ${fmt(p)}${a.code.startsWith('BN:') && this.bnWas === 'spot' ? ' (현물 시세 기준)' : ''}`, tag: `subro-al-${a.code}-${a.price}`, code: a.code, price: a.price }));
+      if (d) jobs.push(this.push(d, { title: `${nameOf(a.code)} ${a.side === -1 ? '▼ 아래로' : '▲ 위로'} ${fmt(a.price)} 도달`, body: `지금 ${fmt(p)}${SRC_NOTE[this.via[a.code]] || ''}`, tag: `subro-al-${a.code}-${a.price}`, code: a.code, price: a.price }));
     }
     await Promise.allSettled(jobs);
     await this.arm();
