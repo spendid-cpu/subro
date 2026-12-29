@@ -597,6 +597,21 @@ html,body{touch-action:pan-x pan-y}
 .trkl li button{background:none;border:0;border-top:1px solid var(--line);border-radius:0;padding:0 2px}
 .trkbtn{background:none}
 
+/* 자동 폴더 변화 창 */
+.bd.new{background:var(--acc);color:#1d1700}
+.plin{color:var(--up)}.plout{color:var(--down)}
+.pkfilter [data-plopen]{padding:0 14px}
+#plBody h3{margin:14px 16px 4px;font-size:14px}
+#plBody h3 small{color:var(--mut);font-weight:400;margin-left:4px}
+#plBody .hint3{margin:8px 16px;color:var(--mut);font-size:12.5px;line-height:1.5}
+.flagdlg ul.pll{list-style:none;margin:0;padding:0 16px!important}
+.pll li{border:0;padding:0}.pll li::before{content:none}
+.pll button{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px 2px}
+.plh{display:flex;align-items:center;gap:6px;font-size:14.5px}
+.plh em{margin-left:auto;font-style:normal;font-weight:700}
+.plr{display:block;margin:4px 0 3px;font-size:13px;line-height:1.45;color:var(--ink)}
+.pll small{color:var(--mut);font-size:11.5px}
+
 /* 필터 창 */
 .pkfilter [data-pfopen]{display:flex;align-items:center;gap:6px;padding:0 14px}
 .pkfilter .pfchip{color:var(--ink)}
@@ -629,7 +644,7 @@ html,body{touch-action:pan-x pan-y}
 .bkleft{margin-left:auto}
 
 /* 내 평단·백업 */
-.bd.hold{background:rgba(197,139,255,.13);box-shadow:inset 0 0 0 1px rgba(197,139,255,.4)}
+.bd.mine{background:rgba(197,139,255,.13);box-shadow:inset 0 0 0 1px rgba(197,139,255,.4)}
 .holdscroll{overflow-y:auto;min-height:0}
 #holdForm label{display:block;margin:10px 16px 0;font-size:13px;color:var(--mut)}
 #holdForm label small{float:right}

@@ -3085,22 +3085,23 @@ const capOf = code => { const s = SUP && supOf(code), t = state.tickers[code]; r
 const pkRaw = () => (state.fi === TRD_FI ? TRD : state.fi === LOW_FI ? LOW : PK);
 function pkPass(o) {
   if (!o) return [];
-  return o.items.filter(c => {
+  return o.items.filter(pkFit).slice(0, LOW_MAX);
+}
+function pkFit(c) {
     if (PF.caps.length) { const m = capOf(c); if (m == null || !PF.caps.some(i => m > PF_CAPS[i][0] && m <= PF_CAPS[i][1])) return false; } // 시총을 모르는 코인은 뺌
     if (PF.fl) { const s = SUP && supOf(c); if (!s || s[0] / s[1] < 0.8) return false; }
     return !(PF.cau && FLAG && FLAG.map[c]);
-  }).slice(0, LOW_MAX);
 }
 const pkWait = () => (PF.caps.length || PF.fl ? pkRaw().items.filter(c => !SUP || !SUP.t[supBase(c)]).length : 0); // 시총을 아직 못 받은 코인 수
 const pkNone = () => { const n = pkRaw() ? pkRaw().items.length : 0; return n ? (pkWait() ? `시총을 확인하는 중이에요… (${pkWait()}개 남음)` : `${n}개 중 거르기 조건에 맞는 코인이 없어요. 위 '필터'를 눌러 조건을 풀어 보세요.`) : ''; };
 function pkFilters() {
   const el = $('pkFilter'), o = folder().pick ? pkRaw() : null;
-  el.hidden = !o || !o.items.length;
+  el.hidden = !o || (!o.items.length && !PLOG[plKey()]);
   $('btcWarn').hidden = true;
   if (el.hidden) return;
   // 켜 둔 조건은 옆에 보여 주고, 누르면 바로 풀림
   const w = pkWait(), on = [...PF.caps.map(i => ['cap' + i, '시총 ' + PF_CAPS[i][2]]), ...(PF.fl ? [['fl', '유통 80%↑']] : []), ...(PF.cau ? [['cau', '주의 빼기']] : [])];
-  const h = `<button data-pfopen aria-haspopup="dialog" aria-pressed="${on.length > 0}"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M7 12h10M10 19h4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>필터${on.length ? ' ' + on.length : ''}</button>`
+  const h = `<button data-pfopen aria-haspopup="dialog" aria-pressed="${on.length > 0}"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M7 12h10M10 19h4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>필터${on.length ? ' ' + on.length : ''}</button>` + plBtn()
     + on.map(([k, t]) => `<button data-pfoff="${k}" class="pfchip" aria-label="${t} 조건 풀기">${t} ✕</button>`).join('') + (w ? `<small>${w}개 확인 중</small>` : '');
   if (el.innerHTML !== h) el.innerHTML = h;
   if ($('pfDlg').open) pfRender();
@@ -3261,7 +3262,7 @@ async function loadPicks(force) {
     if (by['KRW-BTC']) { const b = (await pkBars('KRW-BTC')).c; btc = [...b, by['KRW-BTC'].price]; if (b.length > 7) btc7 = by['KRW-BTC'].price / b[b.length - 7] - 1; }
     // 처음엔 100개쯤 받아야 해서 셋씩 나란히 받아 둠(못 받은 건 아래에서 한 번 더)
     await Promise.all([0, 1, 2].map(async k => { for (let i = k; i < ok.length; i += 3) { try { await pkBars(ok[i].code); } catch { await sleep(1500); } } }));
-    const got = [], low = [], trd = [];
+    const got = [], low = [], trd = [], miss = new Set(), score = {};
     let bad = 0, rank = 0;
     for (const t of ok) {
       try {
@@ -3269,8 +3270,8 @@ async function loadPicks(force) {
         if (l) low.push({ code: t.code, ...l });
         const q = trdWhy(b, t.price, t.turnover);
         if (q) trd.push({ code: t.code, v: t.turnover, ...q });
-        if (t.code !== 'KRW-BTC' && t.turnover >= PK_MIN && rank++ < PK_SCAN) { const w = pickWhy(b, t.price, t.turnover, t.rate, btc7); if (w && w.score >= 2) got.push({ code: t.code, v: t.turnover, ...w }); }
-      } catch { if (++bad > 15) throw new Error('relay'); }
+        if (t.code !== 'KRW-BTC' && t.turnover >= PK_MIN && rank++ < PK_SCAN) { const w = pickWhy(b, t.price, t.turnover, t.rate, btc7); if (w) score[t.code] = w.score; if (w && w.score >= 2) got.push({ code: t.code, v: t.turnover, ...w }); }
+      } catch { miss.add(t.code); if (++bad > 15) throw new Error('relay'); }
     }
     low.sort((a, b) => b.star - a.star || (a.star ? b.n - a.n : 0) || a.rsi - b.rsi);
     LOW.items = low.map(x => x.code);
@@ -3286,6 +3287,11 @@ async function loadPicks(force) {
     PK.why = Object.fromEntries(got.slice(0, PK_MAX).map(x => [x.code, x.tags]));
     PK.items = got.slice(0, PK_MAX).map(x => x.code);
     PK.at = Date.now();
+    try {
+      const okS = new Set(ok.map(t => t.code)), off = all.filter(t => !okS.has(t.code)).map(t => t.code);
+      plUpdate('low', low, by, off, miss); plUpdate('trd', trd, by, off, miss); plUpdate('pk', got.slice(0, PK_MAX), by, off, miss, score);
+      plSave();
+    } catch (e) { console.warn('변화 기록', e); }
     PK.note = PK.items.length ? '' : '지금은 조건 2가지 이상에 맞는 코인이 없어요.';
     for (const k of Object.keys(pkDay)) if (pkDay[k].d !== utcDay()) delete pkDay[k];
     store.set('pkDay4', JSON.stringify(pkDay));
@@ -3302,7 +3308,7 @@ function pickBadge(code) {
   const w = state.fi === TRD_FI ? TRD.why[code] : state.fi === LOW_FI ? LOW.why[code] : state.fi === PICK_FI ? PK.why[code] : null;
   if (!w) return '';
   const cap = capOf(code);
-  return w.map(([t, c]) => `<i class="bd ${c}">${t}</i>`).join('') + (cap ? `<i class="bd cap">시총 ${fmtCap(cap)}</i>` : '');
+  return plBadge(code) + w.map(([t, c]) => `<i class="bd ${c}">${t}</i>`).join('') + (cap ? `<i class="bd cap">시총 ${fmtCap(cap)}</i>` : '');
 }
 setTimeout(loadPicks, 3000);
 setInterval(() => { if (!$('vWatch').hidden) loadPicks(); }, 60000);
@@ -3313,6 +3319,126 @@ $('optPick').addEventListener('change', () => {
   if (!pickOn() && state.fi === PICK_FI) selectFolder(LOW_FI); else renderFolders();
 });
 for (const id of ['lowNote', 'trdNote', 'pickNote']) $(id).addEventListener('click', () => $(id).classList.toggle('open'));
+// ---------- 자동 폴더 변화 기록: 새로 들어온 코인과 나간 코인, 그 이유(이 기기에만 저장) ----------
+// 목록을 새로 찾을 때마다 지난번과 비교. 앱이 닫혀 있던 동안의 변화는 다음에 열었을 때 한꺼번에 잡힘
+const PL_KEEP = 7 * 86400e3, PL_FLAP = 3600e3, PL_GAP = 20 * 60e3, PL_NEW = 86400e3;
+// cur: 지금 들어 있는 코인 { t 들어온 시각, g 그 직전에 확인한 시각, p 가격, r 이유, i 기록을 시작할 때부터 있던 코인, …조건값 }, out: 나간 코인, off: 지난번에 거래대금 등으로 후보에서 빠진 코인, seen: 변화 창을 본 시각
+var PLOG = { low: null, trd: null, pk: null };
+try {
+  const o = JSON.parse(store.get('pkLog', '{}')) || {};
+  for (const k of Object.keys(PLOG)) { const x = o[k]; if (x && x.at > 0 && x.cur && typeof x.cur === 'object' && Array.isArray(x.out)) PLOG[k] = { at: +x.at, seen: +x.seen || 0, off: Array.isArray(x.off) ? x.off : [], out: x.out.filter(v => v && CODE_RE.test(v.c) && v.t > 0), cur: Object.fromEntries(Object.entries(x.cur).filter(([c, v]) => CODE_RE.test(c) && v && v.t > 0)) }; }
+} catch {}
+const plRo = v => v.toFixed(1) + (/[036]$/.test(v.toFixed(1)) ? '으로' : '로'); // 19.6으로, 41.2로
+const plKey = () => (state.fi === TRD_FI ? 'trd' : state.fi === LOW_FI ? 'low' : 'pk');
+const plSave = () => store.set('pkLog', JSON.stringify(PLOG));
+const plWon = v => (v >= 1e8 ? (v / 1e8).toFixed(v >= 1e10 ? 0 : 1) + '억' : Math.round(v / 1e4).toLocaleString('ko-KR') + '만');
+// 모든 폴더에 공통인 탈락 이유. min: 필요한 24시간 거래대금
+function plGone(c, t, min) {
+  if (!t) return '업비트 원화 거래가 없어졌어요';
+  if (FLAG && FLAG.map[c] && FLAG.map[c].w) return '업비트 유의 종목으로 지정됐어요';
+  return t.turnover < min ? `24시간 거래대금이 ${plWon(t.turnover)}으로 줄었어요 (기준 ${plWon(min)})` : '';
+}
+const plOut = {
+  low(c, t, o) {
+    const g = plGone(c, t, LOW_MIN), b = pkDay[c];
+    if (g) return g;
+    if (!b) return '';
+    const r = rsi([...b.c, t.price], 14).pop(), from = o.rsi ? `${o.rsi.toFixed(1)} → ` : '';
+    if (r > LOW_RSI2 || !o.star) return `일봉 RSI가 ${from}${plRo(r)} 올라 바닥권(${LOW_RSI} 이하)을 벗어났어요`;
+    return `★ 조건(거래 붙고 버팀)이 풀렸어요. RSI는 ${plRo(r)} ${LOW_RSI}보다 높아요`;
+  },
+  trd(c, t, o) {
+    const g = plGone(c, t, LOW_MIN), b = pkDay[c], why = [];
+    if (g) return g;
+    if (!b) return '';
+    const m = sma([...b.c, t.price], 20).pop(), n = o.line ? Math.round((utcDay() - o.line.t) / 86400e3) : 0;
+    if (t.price <= m) why.push(`일봉 MA20 아래로 내려갔어요 (${((t.price / m - 1) * 100).toFixed(1)}%)`);
+    if (o.line && t.price <= o.line.la + o.line.m * n) why.push('넘었던 추세선 아래로 다시 내려갔어요');
+    if (!why.length && o.bd && utcDay() - o.bd >= 5 * 86400e3) return '돌파한 지 5일이 지나 자동으로 빠졌어요 (가격은 아직 선 위)';
+    return why.join(' · ') || '최근 고점이 바뀌어 추세선이 새로 그려졌어요';
+  },
+  pk(c, t, o) {
+    const g = plGone(c, t, PK_MIN);
+    if (g) return g;
+    return o.now == null ? `거래대금 상위 ${PK_SCAN}위 밖으로 밀렸어요` : o.now < 2 ? `맞는 조건이 ${o.n ? o.n + '가지에서 ' : ''}${o.now}가지로 줄었어요` : `더 많이 움직이는 코인에 밀려 ${PK_MAX}위 밖이에요`;
+  }
+};
+function plIn(k, x, back) {
+  const r = k === 'low' ? (x.rsi <= LOW_RSI ? `일봉 RSI가 ${plRo(x.rsi)} ${LOW_RSI} 이하예요` : `거래가 붙는데 가격이 버텨요 (★, RSI ${x.rsi.toFixed(1)})`)
+    : k === 'trd' ? `하락 추세선을 ${x.d > 1 ? x.d + '일 전에' : x.d ? '어제' : '오늘'} 넘었고 MA20 위예요` : x.tags.filter(q => q[1] !== 'hotw').map(q => q[0]).join(' · ');
+  return (back ? '거래대금이 기준을 넘어 다시 후보가 됐어요 · ' : '') + r;
+}
+// list: 이번에 맞은 코인 [{ code, … }], by: 시세, off: 후보에서 빠진 코인, bad: 자료를 못 받은 코인(판단 보류), ex: 이유에 쓸 값
+function plUpdate(k, list, by, off, bad, ex) {
+  const now = Date.now(), L = PLOG[k], first = !L, S = L || (PLOG[k] = { at: now, seen: now, cur: {}, out: [], off: [] }), g = first ? 0 : S.at;
+  const extra = x => (k === 'low' ? { rsi: x.rsi, star: x.star ? 1 : 0 } : k === 'trd' ? { line: x.line, bd: utcDay() - x.d * 86400e3 } : { n: x.score });
+  const has = new Set(list.map(x => x.code));
+  for (const c of Object.keys(S.cur)) {
+    if (has.has(c) || bad.has(c)) continue;
+    const o = S.cur[c], t = by[c], r = plOut[k](c, t, { ...o, now: ex && ex[c] });
+    if (!r) continue;
+    delete S.cur[c];
+    S.out.unshift({ c, t: now, g, p: t ? t.price : 0, r, in: o });
+  }
+  for (const x of list) {
+    const c = x.code, e = extra(x);
+    if (S.cur[c]) { Object.assign(S.cur[c], e); continue; }
+    // 경계에서 들락날락하는 코인은 1시간 안에 돌아오면 나간 적 없는 것으로 봄
+    const i = S.out.findIndex(o => o.c === c && now - o.t < PL_FLAP);
+    if (i >= 0) { S.cur[c] = Object.assign(S.out[i].in, e); S.out.splice(i, 1); continue; }
+    S.cur[c] = { t: now, g, p: by[c].price, r: first ? '' : plIn(k, x, S.off.includes(c)), ...(first ? { i: 1 } : {}), ...e };
+  }
+  S.off = off; S.at = now;
+  S.out = S.out.filter(o => now - o.t < PL_KEEP).slice(0, 60);
+}
+const plIns = S => Object.entries(S.cur).filter(([, o]) => !o.i && Date.now() - o.t < PL_KEEP).map(([c, o]) => ({ c, ...o })).sort((a, b) => b.t - a.t);
+const plOuts = S => S.out.filter(o => Date.now() - o.t < PL_KEEP);
+// '변화' 버튼. 아직 안 본 변화 수를 보여 줌
+function plBtn() {
+  const S = PLOG[plKey()];
+  if (!S) return '';
+  const a = plIns(S).filter(o => o.t > S.seen && pkFit(o.c)).length, b = plOuts(S).filter(o => o.t > S.seen && pkFit(o.c)).length;
+  return `<button data-plopen aria-haspopup="dialog" aria-label="들어오고 나간 코인${a || b ? `, 새로 들어옴 ${a}개, 나감 ${b}개` : ''}">변화${a ? ` <b class="plin">+${a}</b>` : ''}${b ? ` <b class="plout">−${b}</b>` : ''}</button>`;
+}
+function plBadge(code) {
+  const o = PLOG[plKey()]?.cur[code];
+  return o && !o.i && Date.now() - o.t < PL_NEW ? `<i class="bd new">NEW ${o.g && o.t - o.g > PL_GAP ? '' : trkAge(o.t) === '방금' ? '방금' : trkAge(o.t) + ' 전'}</i>`.replace(' </i>', '</i>') : '';
+}
+// 앱이 닫혀 있던 동안의 변화는 정확한 시각을 몰라 구간으로 적음
+const plWhen = o => (o.g && o.t - o.g > PL_GAP ? `${trkWhen(o.g)} ~ ${trkWhen(o.t)} 사이` : trkWhen(o.t));
+function plRender() {
+  const k = plKey(), S = PLOG[k];
+  $('plTitle').textContent = `${folder().name} 변화`;
+  if (!S) { $('plBody').innerHTML = '<p class="hint3">목록을 한 번 찾은 뒤부터 기록해요.</p>'; return; }
+  const pc = r => `<em class="${cls(r)}">${trkPct(r)}</em>`, fit = a => a.filter(o => pkFit(o.c));
+  const ai = plIns(S), ao = plOuts(S), ins = fit(ai), outs = fit(ao), hid = ai.length + ao.length - ins.length - outs.length;
+  const row = (o, r, sub) => `<li><button data-plgo="${esc(o.c)}"><span class="plh"><b>${esc(labelOf(o.c))}</b>${o.t > plSeen ? '<i class="bd new">NEW</i>' : ''}${r == null ? '' : pc(r)}</span><span class="plr">${esc(o.r)}</span><small>${sub}</small></button></li>`;
+  const px = c => state.tickers[c]?.price || 0;
+  const tab = (v, t, n) => `<button data-pltab="${v}" aria-pressed="${plTab === v}">${t} ${n}</button>`, none = '<p class="hint3">아직 없어요.</p>';
+  const h = `<div class="pfopt">${tab('in', '들어옴', ins.length)}${tab('out', '나감', outs.length)}</div>`
+    + (plTab === 'in' ? (ins.length ? `<p class="hint3">%는 들어온 뒤 지금까지의 가격 변화예요.</p><ul class="pll">${ins.map(o => row(o, px(o.c) && o.p ? px(o.c) / o.p - 1 : null, plWhen(o))).join('')}</ul>` : none)
+      : outs.length ? `<p class="hint3">%는 폴더에 있던 동안의 가격 변화예요.</p><ul class="pll">${outs.map(o => row(o, o.p && o.in.p ? o.p / o.in.p - 1 : null, plWhen(o) + (o.in.i ? ' · 기록을 시작할 때부터 있던 코인' : ''))).join('')}</ul>` : none)
+    + `<p class="hint3">${hid ? `필터로 가려진 변화가 ${hid}개 더 있어요. ` : ''}최근 7일 변화예요. 관심종목 화면을 보는 동안 5분마다 확인하고, 그 밖의 변화는 다시 열 때 잡아요. 그사이 들어왔다 나간 코인은 빠질 수 있어요.</p>`;
+  if ($('plBody').innerHTML !== h) $('plBody').innerHTML = h;
+}
+var plSeen = 0, plTab = 'in';
+function plOpen() {
+  const S = PLOG[plKey()];
+  plSeen = S ? S.seen : 0;
+  // 안 본 변화가 나간 것뿐이면 '나감'부터
+  if (S) { const n = a => a.some(o => o.t > plSeen && pkFit(o.c)); plTab = !n(plIns(S)) && (n(plOuts(S)) || !plIns(S).length && plOuts(S).length) ? 'out' : 'in'; }
+  plRender();
+  $('plDlg').showModal(); $('plBody').scrollTop = 0;
+  if (S) { S.seen = Date.now(); plSave(); pkFilters(); }
+}
+$('pkFilter').addEventListener('click', e => { if (e.target.closest('[data-plopen]')) plOpen(); });
+$('plDlg').addEventListener('click', e => {
+  if (e.target === $('plDlg') || e.target.closest('[data-plclose]')) { $('plDlg').close(); return; }
+  const tb = e.target.closest('[data-pltab]');
+  if (tb) { plTab = tb.dataset.pltab; plRender(); $('plDlg').scrollTop = 0; return; }
+  const go = e.target.closest('[data-plgo]');
+  if (go) { $('plDlg').close(); select(go.dataset.plgo); location.hash = 'chart'; }
+});
 
 // ---------- 자동 폴더(저점공략·추세돌파·주목)의 코인을 내 폴더에 담기 ----------
 const favIn = code => state.folders.some(f => f.items.includes(code));
@@ -3523,7 +3649,7 @@ var holdLine = null, holdKey = '', holdS = 1;
 function holdRate(code) { const x = HOLD && HOLD[code], t = state.tickers[code]; return x && t && t.price > 0 ? x.s * (t.price / x.p - 1) : null; }
 function holdBadge(code) {
   const r = holdRate(code);
-  return r == null ? '' : `<i class="bd hold ${cls(r)}">내 ${trkPct(r)}</i>`;
+  return r == null ? '' : `<i class="bd mine ${cls(r)}">내 ${trkPct(r)}</i>`;
 }
 function holdMark(show) {
   if (holdLine) { candleS.removePriceLine(holdLine); holdLine = null; }
@@ -4956,7 +5082,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 65';
+$('ver').textContent = '버전 66';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
