@@ -157,7 +157,7 @@ const pickOn = () => store.get('pickOn', '0') === '1';
   state.fi = f === PICK_FI && !pickOn() ? LOW_FI : [SUB_FI, PAPER_FI, PICK_FI, LOW_FI, TRD_FI].includes(f) || state.folders[f] ? f : 0;
 }
 // 106번은 '주목' 폴더: 조건에 맞는 코인이 자동으로 모임
-const folder = () => (state.fi === SUB_FI ? (SHR.key ? SHR : { name: 'SUBRO', items: SHR.items, paper: true, look: true }) : state.fi === TRD_FI ? { name: '추세돌파', items: pkPass(TRD), paper: true, pick: true } : state.fi === LOW_FI ? { name: '저점공략', items: pkPass(LOW), paper: true, pick: true } : state.fi === PICK_FI ? { name: '주목', items: pkPass(PK), paper: true, pick: true } : state.fi === PAPER_FI ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
+const folder = () => (state.fi === SUB_FI ? (SHR.key ? SHR : { name: 'SUBRO', items: SHR.items, paper: true, look: true }) : state.fi === TRD_FI ? { name: '추세돌파', items: pkPass(TRD), paper: true, pick: true } : state.fi === LOW_FI ? { name: '과매도 관찰', items: pkPass(LOW), paper: true, pick: true } : state.fi === PICK_FI ? { name: '주목', items: pkPass(PK), paper: true, pick: true } : state.fi === PAPER_FI ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
 const favs = () => folder().items;
 // 별을 누르면 담길 폴더. 자동 폴더(주목·가상매매)를 보고 있으면 첫 번째 폴더
 // 자동 폴더에서 별을 누르면 마지막으로 담았던 내 폴더로
@@ -431,7 +431,7 @@ $('back').addEventListener('click', () => { location.hash = 'watch'; });
 // ---------- 폴더 ----------
 const AUTO_TAB = {
   [SUB_FI]: ['SUBRO', '#ffc93c', () => SHR.items.length],
-  [LOW_FI]: ['저점공략', '#7fb2ff', () => pkPass(LOW).length], [TRD_FI]: ['추세돌파', '#5fe0ba', () => pkPass(TRD).length],
+  [LOW_FI]: ['과매도 관찰', '#7fb2ff', () => pkPass(LOW).length], [TRD_FI]: ['추세돌파', '#5fe0ba', () => pkPass(TRD).length],
   [PICK_FI]: ['주목', '#7cfc00', () => pkPass(PK).length], [PAPER_FI]: ['가상매매', '#b388ff', () => paperCodes().length],
 };
 function renderFolders() {
@@ -3074,7 +3074,7 @@ setInterval(() => { if (document.visibilityState === 'visible') loadSupply(); },
 // 추천이 아님: 2026년 1~12월 업비트 일봉으로 재 보니 이 조건에 맞은 코인은 7일 뒤 성적이 같은 날 평균보다 나빴음
 var TRD = { items: [], why: {}, line: {}, note: '' }; // '추세돌파' 폴더
 // 자동 폴더 거르기: caps 고른 시총 구간 번호들(비면 전체), fl 유통 80% 이상만, cau 업비트 주의 종목 빼기
-var PF = { caps: [], fl: 0, cau: 0, dmp: 0 }; // dmp: 저점공략에서 거래 터진 급락이 있었던 코인만
+var PF = { caps: [], fl: 0, cau: 0, dmp: 0 }; // dmp: 과매도 관찰에서 거래 터진 급락이 있었던 코인만
 try {
   const o = JSON.parse(store.get('pkFilter', '{}')) || {};
   PF.fl = o.fl ? 1 : 0; PF.cau = o.cau ? 1 : 0; PF.dmp = o.dmp ? 1 : 0;
@@ -3083,7 +3083,7 @@ try {
 } catch {}
 const PF_CAPS = [[0, 1e11, '1천억 이하'], [1e11, 5e11, '1천억~5천억'], [5e11, 3e12, '5천억~3조'], [3e12, Infinity, '3조 이상']]; // 초과 ~ 이하
 var trdS = null, trdM = null; // 차트에 그리는 하락 추세선
-var LOW = { items: [], why: {}, dump: {}, note: '' }; // '저점공략' 폴더
+var LOW = { items: [], why: {}, dump: {}, note: '' }; // '과매도 관찰' 폴더
 var PK = { items: [], why: {}, at: 0, busy: false, note: '' };
 const PK_MIN = 3e9, PK_SCAN = 40, PK_MAX = 10;
 const LOW_MIN = 1e9, LOW_RSI = 35, LOW_MAX = 20; // 24시간 거래대금 10억 원 이상, 일봉 RSI 35 이하
@@ -3337,7 +3337,7 @@ function pickBadge(code) {
 }
 setTimeout(loadPicks, 3000);
 setInterval(() => { if (!$('vWatch').hidden) loadPicks(); }, 60000);
-// 설정: '주목' 폴더는 끈 채로 시작(저점공략만 보임)
+// 설정: '주목' 폴더는 끈 채로 시작(과매도 관찰만 보임)
 $('optPick').checked = pickOn();
 $('optPick').addEventListener('change', () => {
   store.set('pickOn', $('optPick').checked ? '1' : '0');
@@ -3465,7 +3465,7 @@ $('plDlg').addEventListener('click', e => {
   if (go) { $('plDlg').close(); select(go.dataset.plgo); location.hash = 'chart'; }
 });
 
-// ---------- 자동 폴더(저점공략·추세돌파·주목)의 코인을 내 폴더에 담기 ----------
+// ---------- 자동 폴더(과매도 관찰·추세돌파·주목)의 코인을 내 폴더에 담기 ----------
 const fOf = i => (i === SUB_FI ? SHR : state.folders[i]); // SUBRO 폴더는 운영자만 바꿀 수 있음
 const favIn = code => state.folders.some(f => f.items.includes(code));
 const STAR_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
@@ -5195,7 +5195,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 68';
+$('ver').textContent = '버전 69';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
