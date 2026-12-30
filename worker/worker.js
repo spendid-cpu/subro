@@ -3,6 +3,7 @@
 // 시세 조회용 공개 API 세 가지만 통과시키고, 허용한 사이트에서 온 요청만 받음.
 
 export { AlertHub } from './alerts.js'; // 앱을 꺼도 오는 가격 알림
+import { news } from './news.js'; // 코인별 공지·뉴스 제목
 
 const UPSTREAM = 'https://api.upbit.com';
 
@@ -61,6 +62,16 @@ export default {
     const url = new URL(req.url);
     if (url.pathname === '/' || url.pathname === '') return reply('{"ok":true,"name":"subro-proxy"}');
     if (!allowed) return reply('{"error":"origin not allowed"}', 403);
+    if (url.pathname === '/v1/news') {
+      const c = url.searchParams.get('c') || '', n = (url.searchParams.get('n') || '').trim();
+      if (!/^[A-Z0-9]{1,15}$/.test(c) || n.length > 30 || !/^[가-힣A-Za-z0-9 .()\/-]*$/.test(n)) return reply('{"error":"bad coin"}', 400);
+      const k = `news|${c}|${n}`, h = memo.get(k);
+      if (h && h.until > Date.now()) return reply(h.body, 200, { 'X-Subro-Cache': 'HIT' });
+      const o = await news(c, n), body = JSON.stringify(o), sec = o.err.up || o.err.news ? 60 : 600; // 한쪽이라도 못 받았으면 1분 뒤 다시
+      if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
+      memo.set(k, { until: Date.now() + sec * 1000, status: 200, body });
+      return reply(body, 200, { 'Cache-Control': 'public, max-age=' + sec, 'X-Subro-Cache': 'MISS' });
+    }
     if (!ALLOW_PATHS.some(r => r.test(url.pathname))) return reply('{"error":"not found"}', 404);
 
     const key = url.pathname + url.search;
