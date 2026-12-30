@@ -33,14 +33,16 @@
 </div>
 <script>
 (function () {
-  var el = document.getElementById('intro'), seen = false;
+  var el = document.getElementById('intro'), seen = false, tc = document.querySelector('meta[name="theme-color"]');
+  function done() { tc.content = '#101318'; el.remove(); }
   try { seen = sessionStorage.getItem('intro') === '1'; sessionStorage.setItem('intro', '1'); } catch (e) {}
   // 새로고침이거나 알림을 눌러 들어왔으면 바로 화면으로
   if (seen || /[?&]open=/.test(location.search)) { el.remove(); return; }
-  el.addEventListener('pointerdown', function () { el.classList.add('skip'); setTimeout(function () { el.remove(); }, 200); });
-  el.addEventListener('animationend', function (e) { if (e.target === el) el.remove(); });
+  tc.content = '#06070d'; // 오프닝 동안은 상태 표시줄도 같은 색
+  el.addEventListener('pointerdown', function () { el.classList.add('skip'); setTimeout(done, 200); });
+  el.addEventListener('animationend', function (e) { if (e.target === el) done(); });
   // 움직임을 끈 기기에서는 끝났다는 신호가 안 오므로 시간으로도 치움
-  setTimeout(function () { el.remove(); }, window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 1100 : 3200);
+  setTimeout(done, window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 1100 : 3200);
 })();
 </script>
 
