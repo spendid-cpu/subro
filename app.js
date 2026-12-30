@@ -3976,6 +3976,7 @@ function mCard(code) {
 
 function mCreate(code) {
   const el = mCard(code);
+  mDragBind(el);
   $('mlist').appendChild(el);
   const box = el.querySelector('.mchart');
   const chart = LC.createChart(box, {
@@ -4225,6 +4226,87 @@ function mTicker(t) {
   mScheduleDraw(o);
 }
 
+// 차트 위치 바꾸기: 이름 줄을 마우스로는 바로, 손가락으로는 꾹 눌러서 끎(차트 안은 좌우로 넘기는 데 씀)
+const MD = { el: null, mode: null, timer: null, x: 0, y: 0, x0: 0, y0: 0, over: null, smax: 0, suppress: false };
+const mPlace = () => { MD.el.style.transform = `translate(${MD.x - MD.x0}px,${MD.y - MD.y0}px)`; };
+function mGrab() {
+  clearTimeout(MD.timer);
+  if (MD.mode !== 'press' || !MD.el.isConnected || M.codes.length < 2) return;
+  const list = $('mlist');
+  MD.mode = 'drag'; MD.over = null; MD.smax = list.scrollHeight - list.clientHeight;
+  navigator.vibrate?.(20);
+  MD.el.classList.add('mdrag'); list.classList.add('sorting');
+  mPlace(); requestAnimationFrame(mRoll);
+}
+// 끄는 차트의 가운데가 다른 차트 자리에 들어가면 그 자리로 옮김
+function mStep() {
+  const el = MD.el, a = el.getBoundingClientRect(), cx = a.left + a.width / 2, cy = a.top + a.height / 2;
+  const all = [...$('mlist').querySelectorAll('.mcard')], last = all[all.length - 1];
+  let over = all.find(c => { if (c === el) return false; const q = c.getBoundingClientRect(); return cx >= q.left && cx < q.right && cy >= q.top && cy < q.bottom; });
+  if (!over && last !== el) { const q = last.getBoundingClientRect(); if (cy > q.bottom || (cy > q.top && cx > q.right)) over = last; } // 마지막 차트 뒤의 빈자리
+  if (!over || over === MD.over) { MD.over = over || null; return; }
+  const l = el.offsetLeft, t = el.offsetTop, i = all.indexOf(el), j = all.indexOf(over);
+  // 끄는 차트를 떼었다 붙이면 터치가 끊길 수 있어 이웃들을 옮김
+  if (j > i) for (let k = i + 1; k <= j; k++) el.before(all[k]);
+  else for (let k = i - 1; k >= j; k--) el.after(all[k]);
+  MD.x0 += el.offsetLeft - l; MD.y0 += el.offsetTop - t; MD.over = over;
+  mPlace();
+}
+// 위아래 끝에 대고 있으면 계속 스크롤
+function mRoll() {
+  if (MD.mode !== 'drag') return;
+  const list = $('mlist'), r = list.getBoundingClientRect(), was = list.scrollTop;
+  if (MD.y < r.top + 40) list.scrollTop = was - 10; else if (MD.y > r.bottom - 40) list.scrollTop = Math.max(was, Math.min(MD.smax, was + 10));
+  if (list.scrollTop !== was) { MD.y0 -= list.scrollTop - was; mPlace(); mStep(); }
+  requestAnimationFrame(mRoll);
+}
+function mDragStart(el, x, y) {
+  clearTimeout(MD.timer);
+  Object.assign(MD, { el, x, y, x0: x, y0: y, mode: 'press', suppress: false });
+  MD.timer = setTimeout(mGrab, 420);
+}
+function mDragMove(x, y, ev, mouse) {
+  if (MD.mode === 'press' && Math.hypot(x - MD.x0, y - MD.y0) > 8) { if (mouse) mGrab(); else { clearTimeout(MD.timer); MD.mode = null; } }
+  if (MD.mode !== 'drag') return;
+  if (ev.cancelable) ev.preventDefault();
+  MD.x = x; MD.y = y; mPlace(); mStep();
+}
+function mDragEnd() {
+  clearTimeout(MD.timer);
+  const was = MD.mode;
+  MD.mode = null;
+  if (was !== 'drag') return;
+  MD.suppress = true;
+  setTimeout(() => { MD.suppress = false; }, 400); // 떼고 나서 생기는 클릭만 무시
+  MD.el.classList.remove('mdrag'); MD.el.style.transform = ''; $('mlist').classList.remove('sorting');
+  M.codes = [...$('mlist').querySelectorAll('.mcard')].map(c => c.dataset.code);
+  mSave();
+}
+function mDragBind(el) {
+  const head = el.querySelector('.mhead');
+  head.addEventListener('touchstart', e => {
+    if (e.touches.length > 1 || e.target.closest('.mdel')) return;
+    mDragStart(el, e.touches[0].clientX, e.touches[0].clientY);
+    // 가격 칸은 시세마다 새것으로 바뀌므로 누른 요소에 직접 붙임
+    const t = e.target, mv = ev => mDragMove(ev.touches[0].clientX, ev.touches[0].clientY, ev);
+    const end = ev => {
+      if (ev.touches.length) return;
+      t.removeEventListener('touchmove', mv); t.removeEventListener('touchend', end); t.removeEventListener('touchcancel', end);
+      mDragEnd();
+    };
+    t.addEventListener('touchmove', mv, { passive: false }); t.addEventListener('touchend', end); t.addEventListener('touchcancel', end);
+  }, { passive: true });
+  head.addEventListener('touchmove', () => {}, { passive: false });
+  head.addEventListener('contextmenu', e => e.preventDefault());
+  head.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest('.mdel')) return;
+    mDragStart(el, e.clientX, e.clientY);
+    const mv = ev => mDragMove(ev.clientX, ev.clientY, ev, true);
+    const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); mDragEnd(); };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+  });
+}
+
 function mRender() {
   for (const code of M.codes) if (!M.charts.has(code)) mCreate(code);
   for (const [code, o] of M.charts) if (!M.codes.includes(code)) { o.chart.remove(); o.el.remove(); M.charts.delete(code); }
@@ -4276,6 +4358,7 @@ $('mtf').addEventListener('click', e => {
   resubscribe();
 });
 $('mlist').addEventListener('click', async e => {
+  if (MD.suppress) { MD.suppress = false; return; } // 끌어 옮긴 뒤 생기는 클릭은 무시
   const del = e.target.closest('button[data-mdel]');
   if (del) {
     const code = del.dataset.mdel;
@@ -5283,7 +5366,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 72';
+$('ver').textContent = '버전 73';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
