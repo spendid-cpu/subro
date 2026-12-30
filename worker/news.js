@@ -36,12 +36,12 @@ export const FEEDS = [
 const box = new Map();
 async function once(u, sec, load) {
   const h = box.get(u), now = Date.now();
-  if (h && h.until > now) { if (h.err && !h.v) throw new Error(h.err); return h.p || h.v; }
+  if (h && h.until > now) { if (h.v) return h.v; throw new Error(h.err || 'slow'); } // 다른 요청이 받는 중이면 기다리지 않음(Worker는 요청끼리 결과를 기다려 줄 수 없음)
   if (box.size > 200) box.delete(box.keys().next().value);
-  const e = { until: now + 15000, v: h?.v };
-  e.p = load().then(v => { e.v = v; e.p = null; e.until = Date.now() + sec * 1000; return v; }, x => { e.p = null; e.err = String(x?.message || x).slice(0, 60); e.until = Date.now() + 120000; if (e.v) return e.v; throw new Error(e.err); });
+  const e = { until: now + 9000, v: h?.v, err: '' };
   box.set(u, e);
-  return e.p;
+  try { e.v = await load(); e.until = Date.now() + sec * 1000; } catch (x) { e.err = String(x?.message || x).slice(0, 60); e.until = Date.now() + 120000; if (!e.v) throw new Error(e.err); }
+  return e.v;
 }
 const feed = (u, s, sec) => once(u, sec, async () => parseRss(await (await get(u, 'application/rss+xml, application/xml, text/xml')).text()).map(x => ({ ...x, s }))).then(l => {
   // 한국 시각을 GMT로 잘못 적어 보내는 곳이 있음: 새 글이 미래로 나오면 그 피드 전체를 9시간 당김
@@ -52,11 +52,15 @@ const notices = () => once('upbit', 180, async () => {
   const j = await (await get('https://api-manager.upbit.com/api/v1/announcements?os=web&page=1&per_page=20&category=all', 'application/json')).json();
   return (j?.data?.notices || []).map(n => ({ t: plain(n.title).slice(0, 200), u: 'https://upbit.com/service_center/notice?id=' + +n.id, at: Date.parse(n.listed_at || n.first_listed_at) || 0 })).filter(n => n.t && n.at);
 });
-export async function news(sym, name) {
+// 2.5초 안에 온 것부터 돌려줌. 늦은 곳은 뒤에서 마저 받아 두고 more로 알림
+export async function news(sym, name, keep = () => {}, wait = 2500) {
   const names = [...new Set(name.split(/[()\/]/).map(s => s.trim()).filter(s => s.length > 1 && s !== sym))].slice(0, 3);
   const jobs = [['업비트', notices()]];
   for (const [s, u, q] of FEEDS) { jobs.push([s, feed(u, s, 300)]); if (q && names[0]) jobs.push([s + ' 검색', feed(q(names[0]), s, 900)]); }
-  const rs = await Promise.allSettled(jobs.map(j => j[1])), err = {}, old = Date.now() - 30 * 86400e3;
+  keep(Promise.allSettled(jobs.map(j => j[1])));
+  const late = new Promise((_, no) => setTimeout(() => no(new Error('slow')), wait));
+  late.catch(() => {});
+  const rs = await Promise.allSettled(jobs.map(j => Promise.race([j[1], late]))), err = {}, old = Date.now() - 30 * 86400e3;
   const seen = new Set(), uniq = l => l.filter(x => { const k = x.t.replace(/[^가-힣A-Za-z0-9]/g, '').slice(0, 40); return !seen.has(k) && seen.add(k); });
   let up = [], all = [];
   rs.forEach((r, i) => { if (r.status === 'rejected') err[jobs[i][0]] = String(r.reason?.message || r.reason).slice(0, 60); else if (i) all = all.concat(r.value); else up = r.value; });
@@ -64,6 +68,6 @@ export async function news(sym, name) {
     // 'BTC, USDT 마켓' 같은 마켓 이름은 그 코인 소식이 아님
     up: uniq(up.map(n => ({ ...n, k: n.t.replace(/\([^()]*마켓[^()]*\)/g, '') })).filter(n => word(n.k, sym) || names.some(x => n.k.includes(x))).map(({ k, ...n }) => n)).slice(0, 6),
     news: uniq(all.filter(n => n.at > old && about(n.t, sym, names)).sort((x, y) => y.at - x.at)).slice(0, 12),
-    err, n: all.length,
+    err, n: all.length, more: Object.values(err).includes('slow'),
   };
 }
