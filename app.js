@@ -1325,6 +1325,7 @@ const IND = [
   { id: 'vwap', name: 'VWAP', desc: '거래량 가중 평균가 · 매일 오전 9시 초기화 · 일봉 이상에서는 안 그려요', pane: 'main', on: false },
   { id: 'csr',  name: 'My Cloud SR', desc: '1분 구름 60·200 · 큰 추세 1200 · 구름 되돌림 신호와 손익(R) 계산', pane: 'main', on: false },
   { id: 'vp',   name: '매물대(볼륨 프로파일)', desc: '', pane: 'main', on: true },
+  { id: 'lv',   name: '주요 지지·저항', desc: '', pane: 'main', on: true },
   { id: 'dvg',  name: 'RSI 다이버전스', desc: '', pane: 'main', on: true },
   { id: 'vol',  name: '거래량', desc: '캔들 아래 막대', pane: 'main', on: true },
   { id: 'rsi',  name: 'RSI', desc: '14 · 기준선 70/30', pane: 'sub', on: false },
@@ -1359,6 +1360,7 @@ const IP = {
   ema:   [['a', '1번 기간', 20, 1, 500, 1], ['b', '2번 기간', 60, 1, 1000, 1]],
   bb:    [['n', '기간', 20, 2, 300, 1], ['k', '표준편차 배수', 2, 0.5, 5, 0.1]],
   ichi:  [['c', '전환선', 9, 1, 100, 1], ['b', '기준선', 26, 1, 200, 1], ['s', '선행스팬2', 52, 1, 300, 1], ['d', '이동(후행)', 26, 1, 200, 1]],
+  lv:    [['n', '위아래 개수', 2, 1, 5, 1]],
   vp:    [['n', '가격 칸 수', 40, 10, 120, 1], ['v', '핵심 구간 %', 70, 30, 95, 1]],
   dvg:   [['w', '저점·고점 확정 봉 수', 5, 2, 15, 1], ['f', '두 점 최대 간격', 60, 10, 200, 1]],
   st:    [['n', 'ATR 기간', 10, 1, 200, 1], ['f', '배수', 3, 0.5, 20, 0.1]],
@@ -1413,7 +1415,7 @@ function setPv(id, k, v) {
 }
 const lv2 = id => [pv(id, 'hi'), pv(id, 'lo')];
 // 지표 목록에 보여 줄 설명(지금 수치 반영)
-const IND_TAIL = { dvg: '가격과 RSI의 방향이 엇갈린 자리를 선으로 이어요. RSI 기간은 RSI 지표 설정을 따라요', vp: '화면에 보이는 구간에서 많이 거래된 가격대. 노란 점선이 가장 많은 곳', sqz: '가운데 띠가 주황이면 눌림(큰 움직임 전 조용한 구간), 막대는 힘의 방향', ichi: '전환·기준·선행·후행', st: '초록 상승 · 분홍 하락 · 화살표는 방향이 바뀐 봉', psar: '점', rsi: '', srsi: '', stoch: '', dmi: '+DI, -DI, ADX', atr: '평균 변동폭', mfi: '거래량 반영 RSI' };
+const IND_TAIL = { lv: '최근 200일 일봉에서 두 번 이상 돌아선 자리. 어느 차트 간격에서도 같아요', dvg: '가격과 RSI의 방향이 엇갈린 자리를 선으로 이어요. RSI 기간은 RSI 지표 설정을 따라요', vp: '화면에 보이는 구간에서 많이 거래된 가격대. 노란 점선이 가장 많은 곳', sqz: '가운데 띠가 주황이면 눌림(큰 움직임 전 조용한 구간), 막대는 힘의 방향', ichi: '전환·기준·선행·후행', st: '초록 상승 · 분홍 하락 · 화살표는 방향이 바뀐 봉', psar: '점', rsi: '', srsi: '', stoch: '', dmi: '+DI, -DI, ADX', atr: '평균 변동폭', mfi: '거래량 반영 RSI' };
 function descOf(d) {
   const ps = IP[d.id];
   if (!ps) return d.desc;
@@ -1705,6 +1707,7 @@ function legend(c = state.candles[state.candles.length - 1]) {
     csrRow = (`<span>My Cloud SR 거래 ${N} · 승률 ${N ? (100 * (L.w + S.w) / N).toFixed(1) + '%' : '-'} · 합계 <b class="${R >= 0 ? 'up' : 'down'}">${sg(R)}</b> (롱 ${L.n}건 ${sg(L.r)} / 숏 ${S.n}건 ${sg(S.r)})</span>`);
   }
   if (isOn('vp') && typeof vpReady !== 'undefined' && vpReady) parts.push(`<i id="legVp" style="color:#ffd166">${vpText()}</i>`);
+  if (isOn('lv') && typeof lvReady !== 'undefined' && lvReady) parts.push(lvText());
   if (D.bb && v('bb', 'mid') != null) parts.push(`<i style="color:${C.bb}">BB ${fmt(v('bb', 'up'), d)} / ${fmt(v('bb', 'mid'), d)} / ${fmt(v('bb', 'lo'), d)}</i>`);
   $('legend').innerHTML =
     `<div><i>시 ${fmt(c.open, d)}</i><i>고 ${fmt(c.high, d)}</i><i>저 ${fmt(c.low, d)}</i><i class="${cls(r)}">종 ${fmt(c.close, d)}</i></div>` +
@@ -4423,6 +4426,111 @@ function dvgBind(list, get) {
   if (!x) return null;
   const v = new DivLines(get, 'r'); x.series.attachPrimitive(v); return v;
 }
+// ---------- 주요 지지·저항: 최근 200일 일봉에서 가격이 두 번 이상 돌아선 자리 가운데 지금 가격에 가까운 것 ----------
+// 업비트 원화 코인 2년 기록(닿은 뒤 1ATR 튕김 vs 뚫림): 돌아선 자리만으로는 아무 가격과 거의 같았고,
+// 최근 60일 피보나치 되돌림과 겹치면 조금 나았음(지지 43→47%, 저항 45→48%). 그래도 절반이 안 되므로 신호가 아니라 참고 표시로만
+const FIBR = [0.236, 0.382, 0.5, 0.618, 0.786];
+function srLevels(cs, w = 3) {
+  const n = cs.length - 1; // 마지막 봉은 아직 안 끝났으므로 뺌
+  if (n < 30) return null;
+  let a = 0;
+  for (let i = n - 14; i < n; i++) a += Math.max(cs[i].high, cs[i - 1].close) - Math.min(cs[i].low, cs[i - 1].close);
+  a /= 14;
+  if (!(a > 0)) return null;
+  const pv = [];
+  for (let i = w; i + w < n; i++) {
+    let hi = true, lo = true;
+    for (let j = i - w; j <= i + w; j++) { if (cs[j].high > cs[i].high) hi = false; if (cs[j].low < cs[i].low) lo = false; }
+    if (hi) pv.push([cs[i].high, i]);
+    if (lo) pv.push([cs[i].low, i]);
+  }
+  // 가까운(반 ATR 안) 자리끼리 묶고, 많이 모인 곳부터 하나씩 떼어 냄
+  pv.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  const tol = a / 2, cnt = pv.map(p => pv.filter(q => Math.abs(q[0] - p[0]) <= tol).length), used = new Set(), out = [];
+  for (const k of pv.map((_, i) => i).sort((x, y) => cnt[y] - cnt[x])) {
+    if (used.has(k)) continue;
+    const m = pv.filter((q, j) => !used.has(j) && Math.abs(q[0] - pv[k][0]) <= tol);
+    pv.forEach((q, j) => { if (m.includes(q)) used.add(j); });
+    let t = 0, last = -99;
+    for (const i of m.map(q => q[1]).sort((x, y) => x - y)) if (i - last >= w) { t++; last = i; }
+    const ps = m.map(q => q[0]).sort((x, y) => x - y);
+    if (t >= 2) out.push({ p: (ps[ps.length >> 1] + ps[(ps.length - 1) >> 1]) / 2, lo: ps[0], hi: ps[ps.length - 1], n: t });
+  }
+  // 최근 60일의 고점과 저점을 잇고, 나중에 나온 쪽에서 되돌린 비율
+  let H = Math.max(0, n - 60), D = H;
+  for (let i = H; i < n; i++) { if (cs[i].high > cs[H].high) H = i; if (cs[i].low < cs[D].low) D = i; }
+  const hi = cs[H].high, lo = cs[D].low, fib = FIBR.map(q => [q, H > D ? hi - (hi - lo) * q : lo + (hi - lo) * q]);
+  for (const x of out) { const f = fib.slice().sort((u, v) => Math.abs(u[1] - x.p) - Math.abs(v[1] - x.p))[0]; if (Math.abs(f[1] - x.p) <= a * 0.35) x.f = f[0]; }
+  // 두 번 돌아선 자리가 모자란 쪽을 채울 후보: 피보나치 자리와 60일 고점·저점
+  const more = [...fib.map(f => ({ p: f[1], t: '피보 ' + f[0] })), { p: hi, t: '60일 고점' }, { p: lo, t: '60일 저점' }].map(x => ({ ...x, lo: x.p, hi: x.p, n: 0 }));
+  return { atr: a, list: out, more };
+}
+// 지금 가격 위아래로 n개씩: 가까운 것부터 고르되 피보나치와 겹친 가장 가까운 자리는 꼭 넣음. 서로 너무 붙은 자리는 하나만
+function srNear(L, price, n) {
+  const pick = s => {
+    const near = l => l.filter(x => s * (x.p - price) > 0 && Math.abs(x.p / price - 1) <= 0.4).sort((x, y) => s * (x.p - y.p)), c = near(L.list), k = c.find(x => x.f), r = k ? [k] : [];
+    for (const x of [...c, ...near(L.more)]) if (r.length < n && !r.some(y => Math.abs(y.p - x.p) < L.atr * 0.8)) r.push(x);
+    return r.sort((x, y) => s * (x.p - y.p)).map(x => ({ ...x, s }));
+  };
+  return [...pick(1), ...pick(-1)];
+}
+var LV = { map: {}, busy: {} };
+async function lvLoad(code) {
+  const x = LV.map[code];
+  if (LV.busy[code] || (x && Date.now() - x.at < (x.L ? 1800e3 : 60e3)) || !navigator.onLine) return;
+  LV.busy[code] = 1;
+  let L = x ? x.L : null;
+  try { L = srLevels(await EX[exOf(code)].candles(code, TF.find(t => t.id === '1d'))); } catch {}
+  LV.map[code] = { L, at: Date.now() };
+  delete LV.busy[code];
+  if (code === state.market) { lvMain.redraw?.(); if (state.candles.length) legend(); }
+}
+const lvPrice = code => { const t = state.tickers[code], l = state.candles[state.candles.length - 1]; return (t && t.price) || (l && l.close) || 0; };
+function lvNow(code) {
+  const x = LV.map[code], p = lvPrice(code);
+  return isOn('lv') && x && x.L && p ? srNear(x.L, p, pv('lv', 'n')).map(v => ({ ...v, d: v.p / p - 1 })) : [];
+}
+const LV_C = { 1: '#ff9fb8', '-1': '#5fe0c0' };
+class SrLines {
+  constructor() { this.list = []; this.views = [['bottom', 0], ['top', 1]].map(([z, k]) => ({ zOrder: () => z, renderer: () => ({ draw: t => this.draw(t, k) }) })); } // 선은 캔들 뒤, 글자는 캔들 앞
+  attached({ chart: c, series: s, requestUpdate: u }) { this.chart = c; this.series = s; this.redraw = u; }
+  detached() { this.chart = null; }
+  paneViews() { return this.views; }
+  updateAllViews() { this.list = this.chart && state.candles.length ? lvNow(state.market) : []; }
+  draw(target, text) {
+    if (!this.list.length) return;
+    target.useBitmapCoordinateSpace(({ context: g, bitmapSize: B, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+      const Y = v => this.series.priceToCoordinate(v), seen = [];
+      g.save();
+      g.font = `600 ${Math.round(10.5 * vr)}px system-ui,sans-serif`; g.textBaseline = 'middle';
+      for (const x of this.list.slice().sort((p, q) => !!q.f - !!p.f)) {
+        const y = Y(x.p), t = Y(x.hi), b = Y(x.lo);
+        if (y == null || t == null || b == null || y < 0 || y * vr > B.height) continue;
+        const cy = Math.round(y * vr) + 0.5;
+        if (!text) {
+        g.globalAlpha = x.f ? 0.2 : 0.07; g.fillStyle = LV_C[x.s]; g.fillRect(0, t * vr, B.width, Math.max(2 * vr, (b - t) * vr));
+        g.globalAlpha = x.f ? 1 : 0.6; g.strokeStyle = LV_C[x.s]; g.lineWidth = Math.max(1, Math.round(vr * (x.f ? 1.6 : 1))); g.setLineDash(x.f ? [] : [2 * hr, 4 * hr]);
+        g.beginPath(); g.moveTo(0, cy); g.lineTo(B.width, cy); g.stroke();
+        continue; }
+        if (seen.some(q => Math.abs(q - y) < 16)) continue;
+        seen.push(y);
+        const s = `${x.s > 0 ? '저항' : '지지'} ${pct(x.d)} · ${x.t || x.n + '번'}${x.f ? ` + 피보 ${x.f}` : ''}`, w = g.measureText(s).width + 8 * hr, h = 15 * vr, lx = 6 * hr;
+        g.globalAlpha = 1; g.setLineDash([]); g.fillStyle = 'rgba(14,17,22,.82)'; g.fillRect(lx, cy - h / 2, w, h);
+        g.fillStyle = LV_C[x.s]; g.fillText(s, lx + 4 * hr, cy + vr / 2);
+      }
+      g.restore();
+    });
+  }
+}
+// 화면 밖에 있어도 알 수 있게 가장 가까운 두 자리는 왼쪽 위 글자로도
+function lvText() {
+  const l = lvNow(state.market), f = (s, n) => { const x = l.find(q => q.s === s); return `<i style="color:${LV_C[s]}">${n} ${x ? `${fmtP(state.market, tickRound(state.market, x.p))} (${pct(x.d)}${x.f ? '·겹침' : ''})` : '없음'}</i>`; };
+  return LV.map[state.market] && LV.map[state.market].L ? f(1, '저항') + f(-1, '지지') : '';
+}
+const lvMain = new SrLines();
+candleS.attachPrimitive(lvMain);
+var lvReady = true;
+setInterval(() => { if (document.visibilityState === 'visible' && isOn('lv') && $('chart').offsetParent && state.candles.length) lvLoad(state.market); }, 1000);
 // ---------- 여러 차트: 종목마다 차트를 위아래로 쌓아 보기 ----------
 // 시간축과 십자선만 맞추고, 가격축·지표는 차트마다 따로(가격대가 달라도 각자 자동으로 맞춤)
 const M_MAX = 8;
@@ -5850,6 +5958,7 @@ var HELP = {
   vwap: ['지표', 'VWAP(거래량 가중 평균가)', ['오늘 거래된 가격을 거래량까지 따져 평균 낸 값이에요. 오늘 산 사람들의 평균 가격에 가까워요.', '가격이 위에 있으면 오늘 산 사람들이 평균적으로 이익, 아래면 손해인 셈이에요. 매일 오전 9시에 새로 시작해요.']],
   csr: ['지표', 'My Cloud SR', ['빠른·느린 평균선 사이를 구름으로 칠하고, 가격이 구름까지 되돌아왔을 때 롱·숏 신호를 표시해요. 구름이 초록이면 상승, 빨강이면 하락 쪽이에요.', '위에 나오는 거래 수·승률·R은 지금 불러온 봉으로 지나간 신호를 계산한 값이에요. R은 손절 폭의 몇 배를 벌었는지예요. 앞으로도 그럴 거라는 뜻은 아니에요.']],
   vp: ['지표', '매물대(볼륨 프로파일)', ['지금 화면에 보이는 기간에 어느 가격에서 많이 거래됐는지를 오른쪽 가로 막대로 보여 줘요. 막대가 길수록 그 가격에서 거래가 많았던 거예요. 빨강은 오른 봉, 파랑은 내린 봉의 거래량이에요.', '노란 점선은 가장 많이 거래된 가격이에요. 진한 막대는 거래의 약 70%가 몰린 핵심 구간이에요.', '두꺼운 매물대가 지금 가격 위에 있으면 본전에 팔려는 물량이 나올 수 있어 저항, 아래에 있으면 받쳐 주는 지지로 보는 사람이 많아요. 꼭 막히거나 받쳐 주는 건 아니에요.', '차트를 옮기거나 확대하면 보이는 구간으로 다시 계산해요. 봉의 거래량을 저가~고가에 고르게 나눈 어림값이에요.']],
+  lv: ['지표', '주요 지지·저항', ['최근 200일 일봉에서 가격이 두 번 이상 돌아선 자리예요. 지금 가격 위에 있으면 저항(분홍), 아래에 있으면 지지(초록)예요. ‘저항 +3.2% · 4번’은 3.2% 위에 네 번 돌아선 자리가 있다는 뜻이에요.', '굵은 실선과 ‘피보 0.618’은 피보나치 자리와 겹친 곳이에요. 최근 60일의 고점과 저점 사이를 0.236·0.382·0.5·0.618·0.786 비율로 나눈 가격이에요. 겹치지 않은 자리는 옅은 점선이에요. 두 번 돌아선 자리가 모자라면 피보나치 자리나 60일 고점·저점으로 채워요.', '업비트 코인 2년 기록에서 겹친 자리는 지지 47%, 저항 48%가 버텼어요. 아무 가격이나 찍었을 때(43%, 45%)보다 조금 나았어요. 겹치지 않은 자리는 차이가 거의 없었어요.', '겹친 자리도 절반 넘게 뚫렸으니 닿았다고 바로 사라는 뜻은 아니에요. 손절이나 목표 가격을 정할 때 참고하세요.']],
   dvg: ['지표', 'RSI 다이버전스', ['가격과 RSI가 서로 다른 방향으로 가는 자리예요. 두 저점(고점)을 선으로 이어 보여 줘요.', '연두색 상승 다이버전스: 가격은 더 내려갔는데 RSI 저점은 올라간 경우예요. 내리는 힘이 약해졌다고 봐요. 주황색 하락 다이버전스: 가격은 더 올랐는데 RSI 고점은 낮아진 경우예요. 오르는 힘이 약해졌다고 봐요.', '저점인지는 뒤에 5봉이 더 나와야 알 수 있어서 그만큼 늦게 표시돼요. 대신 한 번 나온 선은 보통 나중에 바뀌지 않아요. RSI 지표를 켜면 RSI 창에도 같은 선이 보여요.', '업비트 원화 코인의 최근 2년 일봉으로 재 보니, 상승 다이버전스 뒤에 산 것과 아무 때나 산 것의 성적이 거의 같았어요. 이것만 보고 사고팔지는 마세요.']],
   vol: ['지표', '거래량', ['그 봉 동안 사고판 코인의 양이에요. 막대가 길수록 많이 거래된 거예요.', '거래량이 많이 붙은 움직임은 참여한 사람이 많다는 뜻이라, 적을 때의 움직임보다 더 눈여겨봐요.']],
   rsi: ['지표', 'RSI', ['최근 오른 힘과 내린 힘을 0~100으로 나타내요. 보통 70 이상을 과매수, 30 이하를 과매도라고 해요.', '과매도는 많이 내렸다는 뜻이지 바닥이라는 뜻은 아니에요. 강하게 내릴 때는 낮은 채로 더 내려가기도 해요.']],
@@ -6004,7 +6113,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 89';
+$('ver').textContent = '버전 91';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
