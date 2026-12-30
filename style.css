@@ -524,7 +524,7 @@ html,body{touch-action:pan-x pan-y}
 .unladd input::placeholder{font-size:12px}
 .unladd{grid-template-columns:140px 1fr auto}
 .bd.hold{background:rgba(77,212,172,.16);color:#5fe0ba}
-.bd.star{background:#ffd35c;color:#1d1700;font-weight:700}
+.bd.star{width:auto;height:auto;display:inline-block;background:#ffd35c;color:#1d1700;font-weight:700}
 /* 자동 폴더에서 내 폴더로 담기 */
 .rowstar{position:absolute;left:12px;bottom:2px;width:48px;height:44px;display:grid;place-items:center;padding:0;background:none;border:0;color:var(--mut);z-index:2}
 .rowstar svg{fill:none}
@@ -796,3 +796,10 @@ body.pc .mcg{grid-template-columns:repeat(3,minmax(0,1fr))}
 .namebtn[aria-pressed=false]{color:var(--mut);text-decoration:line-through}
 .namebtn[hidden]{display:none}
 .pkfilter [data-pfvup]{padding:0 14px}
+.pkfilter [data-pftch]{padding:0 14px}
+#newsBody{padding:0 16px}#newsBody h3{margin:12px 0 6px}#newsBody .hint3{margin:6px 0;padding:0}
+.nwmove{margin:0 0 8px;font-size:13px;line-height:1.5}.nwmove em{font-style:normal;font-weight:700}
+.flagdlg ul.nwl{list-style:none;margin:0;padding:0!important}.nwl li{border:0;padding:0}.nwl li::before{content:none}
+.nwl a{display:block;padding:10px 0;border-top:1px solid var(--line);color:var(--ink);text-decoration:none}
+.nwl span{display:block;font-size:13.5px;line-height:1.45;overflow-wrap:anywhere}.nwl small{color:var(--mut);font-size:11.5px}
+.nwlk{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}.nwlk a{padding:7px 12px;border:1px solid var(--line);border-radius:999px;color:var(--ink);font-size:12.5px;text-decoration:none}
