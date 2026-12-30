@@ -795,3 +795,4 @@ body.pc .mcg{grid-template-columns:repeat(3,minmax(0,1fr))}
 .namebtn{position:absolute;top:55px;left:0;width:26px;padding:0;justify-content:center;font-size:10px;color:var(--ink)}
 .namebtn[aria-pressed=false]{color:var(--mut);text-decoration:line-through}
 .namebtn[hidden]{display:none}
+.pkfilter [data-pfvup]{padding:0 14px}
