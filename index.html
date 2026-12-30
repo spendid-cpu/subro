@@ -46,7 +46,7 @@
   <p id="btcWarn" class="picknote warnnote" hidden>지금 비트코인이 <b>일봉 MA20 아래</b>예요. 지난 기록에서 이럴 때 나온 돌파는 7일 뒤 평균 4.8% 내렸어요.</p>
   <div id="pkFilter" class="pkfilter" role="group" aria-label="거르기" hidden></div>
   <button id="favAll" class="favall" hidden></button>
-  <div class="wlhead" id="wlhead"><span class="c-name"><button id="sortBtn" class="sortbtn" aria-haspopup="dialog" aria-label="정렬 순서 고르기"></button></span><span class="c-spark">흐름</span><span class="c-px">현재가 · 전일 대비<small>거래대금 · 김프/펀딩</small></span></div>
+  <div class="wlhead" id="wlhead"><span class="c-name"><button id="sortBtn" class="sortbtn" aria-haspopup="dialog" aria-label="정렬 순서 고르기"></button><button type="button" class="qm" data-help="@list" aria-label="뱃지·용어 설명">?</button></span><span class="c-spark">흐름</span><span class="c-px">현재가 · 전일 대비<small>거래대금 · 김프/펀딩</small></span></div>
   <p id="gestureTip" class="tip" hidden>
     <span>종목도 폴더도 길게 눌러 끌면 순서가 바뀌어요. 종목은 왼쪽으로 밀면 삭제돼요.</span>
     <button id="tipClose" class="ghost" aria-label="안내 닫기">알겠어요</button>
@@ -89,7 +89,7 @@
   <section class="stats" aria-label="24시간 요약">
     <div><span>고가</span><b id="hi">-</b></div>
     <div><span>저가</span><b id="lo">-</b></div>
-    <div><span>거래대금(24H)</span><b id="vol">-</b></div>
+    <div><span>거래대금 <i data-qm="turnover"></i></span><b id="vol">-</b></div>
   </section>
 
   <div class="tfrow">
@@ -99,7 +99,7 @@
     </button>
   </div>
 
-  <div class="book" id="book"><span id="bkIn" class="bkin" title="지금 살 수 있는 가격과 팔 수 있는 가격, 막대는 위아래 5칸의 매수·매도 대기 물량 비율" hidden><em>매수</em><b id="bkBid" class="up"></b><i class="bkbar" aria-hidden="true"><i id="bkBar"></i></i><b id="bkAsk" class="down"></b><em>매도</em></span><span class="bkleft">봉 마감 <b id="barLeft">-</b></span></div>
+  <div class="book" id="book"><span id="bkIn" class="bkin" title="지금 살 수 있는 가격과 팔 수 있는 가격, 막대는 위아래 5칸의 매수·매도 대기 물량 비율" hidden><em>매수</em><b id="bkBid" class="up"></b><i class="bkbar" aria-hidden="true"><i id="bkBar"></i></i><b id="bkAsk" class="down"></b><em>매도</em></span><span class="bkleft">봉 마감 <b id="barLeft">-</b> <i data-qm="book"></i></span></div>
   <main class="chartwrap">
     <div id="chart" class="chart"></div>
     <div class="legwrap">
@@ -108,6 +108,7 @@
         <span>값</span>
       </button>
       <div id="legend" class="legend"></div>
+      <button type="button" class="qm legq" data-help="@chart" aria-label="켜 둔 지표 설명">?</button>
     </div>
     <div id="msg" class="msg" hidden></div>
     <div id="toast" class="toast" hidden role="status"></div>
@@ -250,9 +251,9 @@
       <label><input type="checkbox" data-opt="macro"> 맨 위에 비트코인 큰 흐름 <small>(일봉 MA20·50·200)</small></label>
       <label><input type="checkbox" id="optPick"> '주목' 폴더 <small>(거래대금 급증·신고가처럼 많이 움직이는 코인)</small></label>
       <label><input type="checkbox" data-opt="spark"> 미니 차트 <small>(최근 흐름, 지금 차트 간격 기준)</small></label>
-      <label><input type="checkbox" data-opt="turnover"> 거래대금(24시간)</label>
-      <label><input type="checkbox" data-opt="kimp"> 김프 · 펀딩비 <small>(업비트는 김치 프리미엄, 바이낸스는 펀딩비)</small></label>
-      <label><input type="checkbox" data-opt="badge"> 신호 뱃지 <small>(SR▲·SR▼ = 방금 닫힌 봉의 My Cloud SR 롱·숏 신호, RSI 30↓·70↑, 거래량×3▲▼ = 방금 닫힌 봉의 거래량이 평소 3배 이상이고 오른 봉·내린 봉 · 지금 차트 간격 기준)</small></label>
+      <label><input type="checkbox" data-opt="turnover"> 거래대금(24시간) <i data-qm="turnover"></i></label>
+      <label><input type="checkbox" data-opt="kimp"> 김프 <i data-qm="kimp"></i> · 펀딩비 <i data-qm="fund"></i> <small>(업비트는 김치 프리미엄, 바이낸스는 펀딩비)</small></label>
+      <label><input type="checkbox" data-opt="badge"> 신호 뱃지 <i data-qm="bsr"></i> <small>(SR▲·SR▼ = 방금 닫힌 봉의 My Cloud SR 롱·숏 신호, RSI 30↓·70↑, 거래량×3▲▼ = 방금 닫힌 봉의 거래량이 평소 3배 이상이고 오른 봉·내린 봉 · 지금 차트 간격 기준)</small></label>
     </fieldset>
     <fieldset class="rowopts">
       <legend>백업</legend>
@@ -290,17 +291,17 @@
     </div>
     <div id="pfOrder">
       <div id="pfPos"></div>
-      <div class="seg2"><button data-pside="1" class="sl">롱</button><button data-pside="-1" class="ss">숏</button></div>
-      <div class="seg2 small"><button data-ptype="market">시장가</button><button data-ptype="limit">지정가</button></div>
+      <div class="seg2"><button data-pside="1" class="sl">롱</button><button data-pside="-1" class="ss">숏</button><i data-qm="side"></i></div>
+      <div class="seg2 small"><button data-ptype="market">시장가</button><button data-ptype="limit">지정가</button><i data-qm="otype"></i></div>
       <label id="pfPriceRow" class="pfrow">지정가<input id="pfPrice" type="number" inputmode="decimal" step="any"></label>
-      <label class="pfrow">증거금 <small>주문 가능 <b id="pfAvail"></b></small>
+      <label class="pfrow"><span class="qml">증거금 <i data-qm="margin"></i></span> <small>주문 가능 <b id="pfAvail"></b></small>
         <span class="pin"><input id="pfMargin" type="number" inputmode="decimal" step="any" placeholder="0"><i id="pfUnit">원</i></span>
       </label>
       <div class="chips"><button data-ppct="10">10%</button><button data-ppct="25">25%</button><button data-ppct="50">50%</button><button data-ppct="100">최대</button></div>
-      <label class="pfrow">레버리지 <b id="pfLevVal">×1</b><input id="pfLev" type="range" min="1" max="20" step="1" value="1"></label>
+      <label class="pfrow"><span class="qml">레버리지 <i data-qm="lev"></i></span> <b id="pfLevVal">×1</b><input id="pfLev" type="range" min="1" max="20" step="1" value="1"></label>
       <div class="pfgrid">
-        <label class="pfrow">손절가<input id="pfSl" type="number" inputmode="decimal" step="any" placeholder="선택"></label>
-        <label class="pfrow">익절가<input id="pfTp" type="number" inputmode="decimal" step="any" placeholder="선택"></label>
+        <label class="pfrow"><span class="qml">손절가 <i data-qm="sltp"></i></span><input id="pfSl" type="number" inputmode="decimal" step="any" placeholder="선택"></label>
+        <label class="pfrow"><span class="qml">익절가 <i data-qm="sltp"></i></span><input id="pfTp" type="number" inputmode="decimal" step="any" placeholder="선택"></label>
         <div class="chips"><button data-psl="1" data-pfield="pfSl">-1%</button><button data-psl="2" data-pfield="pfSl">-2%</button></div>
         <div class="chips"><button data-psl="1.5" data-pfield="pfTp">+1.5%</button><button data-psl="3" data-pfield="pfTp">+3%</button></div>
       </div>
@@ -312,6 +313,10 @@
   </div>
 </dialog>
 
+<dialog id="helpDlg" class="dlg flagdlg helpdlg" aria-labelledby="helpTitle">
+  <div class="dlghead"><b id="helpTitle">용어 설명</b><button class="close" data-helpclose>닫기</button></div>
+  <div id="helpBody"></div>
+</dialog>
 <dialog id="askDlg" class="dlg ask" aria-labelledby="askTitle">
   <form method="dialog" class="askbody">
     <h2 id="askTitle"></h2>

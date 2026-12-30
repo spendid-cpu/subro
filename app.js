@@ -1718,7 +1718,7 @@ function renderIndList() {
   const head = t => `<li class="indhead">${t}</li>`;
   $('indList').innerHTML = head('캔들 위에 겹쳐 그리기') + IND.map((d, i) => (d.pane === 'sub' && IND[i - 1]?.pane !== 'sub' ? head('아래 창에 따로 그리기') : '') + `
     <li><label class="tog">
-      <span><b>${esc(d.name)}</b><small data-desc="${d.id}">${esc(descOf(d))}</small></span>
+      <span><b>${esc(d.name)} ${qm(d.id)}</b><small data-desc="${d.id}">${esc(descOf(d))}</small></span>
       <input type="checkbox" id="ind-${d.id}" data-ind="${d.id}" ${d.on ? 'checked' : ''}>
       <span class="sw" aria-hidden="true"></span>
     </label></li>` + (d.id === 'csr' && d.on ? `<li class="indsub">${CSR_OPTS.map(([k, name, desc]) => `
@@ -1794,7 +1794,7 @@ function placeGrips() {
       if (txt) {
         const l = document.createElement('div');
         l.className = 'plabel'; l.dataset.id = id; l.style.top = (ly + 3) + 'px'; l.style.left = ($('chart').offsetLeft + 6) + 'px';
-        l.innerHTML = `${esc(txt)}<em class="ztag"></em>`;
+        l.innerHTML = `${esc(txt)} ${qm(id)}<em class="ztag"></em>`;
         gripBox.appendChild(l);
       }
     }
@@ -2927,22 +2927,22 @@ function renderMacro() {
   set('mcSum', `<span><b>BTC ${mcMoney(d.price)}</b> <small>${mood}${d.rsi == null ? '' : ` · RSI ${Math.round(d.rsi)}<i class="${rc}">${ra}</i>`}</small></span>
     <span class="mc2">일봉 MA20 <b>${mcMoney(a.now)}</b> <b class="${a.up ? 'up' : 'down'}">${days(a)}</b> ${cross(a) || `<small>${pct(a.gap)}</small>`}</span>`);
   if ($('mcMore').hidden) return;
-  const row = (x, name) => (x ? `<tr><th>MA${x.n}<small>${name}</small></th><td>${mcMoney(x.now)}</td><td class="${cls(x.gap)}">${pct(x.gap)}</td><td><b class="${x.up ? 'up' : 'down'}">${days(x)}</b>${cross(x)}</td></tr>` : '');
+  const row = (x, name) => (x ? `<tr><th>MA${x.n}${x.n === 20 ? ' ' + qm('ma20') : ''}<small>${name}</small></th><td>${mcMoney(x.now)}</td><td class="${cls(x.gap)}">${pct(x.gap)}</td><td><b class="${x.up ? 'up' : 'down'}">${days(x)}</b>${cross(x)}</td></tr>` : '');
   const mid = a.past.length ? a.past[Math.floor(a.past.length / 2)] : null;
   const dir = (now, was, gap) => (was == null ? '' : now - was > gap ? ' <i class="up">▲</i>' : was - now > gap ? ' <i class="down">▼</i>' : ' <i class="flat">―</i>');
   // 이틀 넘게 지난 값은 지금 값처럼 보이지 않게 숨김
   const fresh = x => (x && Date.now() - x.at < 2 * MC_DAY * 1000 ? x : null);
   const f = fresh(mx.fng), dm = fresh(mx.dom);
   const dy = dm && (dm.h.find(x => x[0] === mcToday() - MC_DAY && x[2] === dm.src) || [])[1];
-  const tile = (k, v, s) => `<div><small>${k}</small><b>${v}</b><small>${s}</small></div>`;
+  const tile = (k, v, s, h) => `<div><small>${k} ${qm(h)}</small><b>${v}</b><small>${s}</small></div>`;
   set('mcMore', `<table><tbody>${row(a, '단기')}${row(d.b, '중기')}${row(d.c, '장기')}</tbody></table>
     ${mid ? `<p>MA20 ${side(a)}에 머문 기간은 보통 <b>${mid}일</b>, 가장 길게 <b>${a.past[a.past.length - 1]}일</b>이었어요. <small>최근 ${d.total}일 · ${a.past.length}번</small></p>` : ''}
-    <div class="mcg">${tile('1년 고점 대비', pct(d.dd), mcMoney(d.hi))}
-    ${tile('일봉 RSI', d.rsi == null ? '-' : `${d.rsi.toFixed(1)} <i class="${rc}">${ra} ${rw}</i>`, rd == null ? rz : `${rz} · 어제 ${d.rsiPrev.toFixed(1)}`)}
-    ${tile('김프', d.kimp == null ? '-' : pct(d.kimp), '업비트 · 바이낸스')}
-    ${tile('펀딩비', d.fund == null ? '-' : (d.fund * 100).toFixed(3) + '%', d.fund == null ? '' : d.fund >= 0 ? '롱이 숏에 지급' : '숏이 롱에 지급')}
-    ${tile('공포·탐욕 지수', f ? `${f.v}${dir(f.v, f.prev, 0)} <i>${f.w}</i>` : '-', f ? [f.prev == null ? '' : `어제 ${f.prev}`, f.week == null ? '' : `지난주 ${f.week}`].filter(Boolean).join(' · ') : '받지 못했어요')}
-    ${tile('BTC 도미넌스', dm ? `${dm.v.toFixed(1)}%${dir(dm.v, dy, 0.05)}` : '-', dm ? (dy == null ? '전체 코인 중 비중' : `어제 ${dy.toFixed(1)}%`) : '받지 못했어요')}</div>
+    <div class="mcg">${tile('1년 고점 대비', pct(d.dd), mcMoney(d.hi), 'high1')}
+    ${tile('일봉 RSI', d.rsi == null ? '-' : `${d.rsi.toFixed(1)} <i class="${rc}">${ra} ${rw}</i>`, rd == null ? rz : `${rz} · 어제 ${d.rsiPrev.toFixed(1)}`, 'rsi')}
+    ${tile('김프', d.kimp == null ? '-' : pct(d.kimp), '업비트 · 바이낸스', 'kimp')}
+    ${tile('펀딩비', d.fund == null ? '-' : (d.fund * 100).toFixed(3) + '%', d.fund == null ? '' : d.fund >= 0 ? '롱이 숏에 지급' : '숏이 롱에 지급', 'fund')}
+    ${tile('공포·탐욕 지수', f ? `${f.v}${dir(f.v, f.prev, 0)} <i>${f.w}</i>` : '-', f ? [f.prev == null ? '' : `어제 ${f.prev}`, f.week == null ? '' : `지난주 ${f.week}`].filter(Boolean).join(' · ') : '받지 못했어요', 'fng')}
+    ${tile('BTC 도미넌스', dm ? `${dm.v.toFixed(1)}%${dir(dm.v, dy, 0.05)}` : '-', dm ? (dy == null ? '전체 코인 중 비중' : `어제 ${dy.toFixed(1)}%`) : '받지 못했어요', 'dom')}</div>
     <p class="mcn">${mc.src === 'usd' ? '바이낸스 BTCUSDT' : '바이낸스를 받지 못해 업비트 원화'} 기준 · 날짜는 오전 9시에 마감된 봉으로 세요. 공포·탐욕은 alternative.me, 도미넌스는 ${dm ? dm.src : 'CoinGecko'} 값이에요. 매수·매도 신호가 아니에요.</p>`);
 }
 // 시세가 들어와도 1초에 한 번만 고침
@@ -3110,7 +3110,7 @@ function supplyHtml(code) {
   let h = '';
   if (s) {
     const r = s[0] / s[1], left = s[1] - s[0];
-    h += `<h3>유통량 <small>지금까지 만들어진 ${fmtQty(s[1])} 기준</small></h3>
+    h += `<h3>유통량 ${qm('supply')} <small>지금까지 만들어진 ${fmtQty(s[1])} 기준</small></h3>
       <div class="supbar"><i style="width:${(r * 100).toFixed(1)}%"></i></div>
       <dl><dt>시장에 풀린 물량</dt><dd>${fmtQty(s[0])} · ${pct0(r)}</dd><dt>묶여 있는 물량</dt><dd>${left / s[1] < 0.0005 ? '없음' : `${fmtQty(left)} · ${pct0(1 - r)}`}</dd>
       ${left / s[1] >= 0.0005 && t && t.price ? `<dt>지금 가격으로</dt><dd>${fmtTurnover(code, left * t.price * (exOf(code) === 'binance' && /^1000/.test(baseOf(code)) ? 1 / +baseOf(code).match(/^1000+/)[0] : 1))}</dd>` : ''}
@@ -3118,7 +3118,7 @@ function supplyHtml(code) {
       <p class="hint3">${left / s[1] < 0.0005 ? '지금 있는 코인은 모두 시장에 나와 있어서, 락업이 풀려 쏟아질 물량은 없어요.' : '묶여 있는 물량에는 팀·투자자 락업, 재단 보유분, 앞으로 줄 보상이 섞여 있어요. 언제 풀리는지는 이 숫자로 알 수 없어요.'}${supGap(code, s) ? '<br>' + supGap(code, s) : ''}</p>`;
   } else h += `<h3>유통량</h3><p class="hint3">${SUP.t[supBase(code)] ? '이 코인은 믿을 만한 유통량 값이 없어요.' : '유통량을 받는 중이에요. 1~2분 뒤 다시 열어 주세요.'}</p>`;
   const list = (UNL[supBase(code)] || []).slice().sort((a, b) => a.d.localeCompare(b.d));
-  h += `<h3>락업 해제 일정 <small>직접 적기</small></h3>
+  h += `<h3>락업 해제 일정 ${qm('unlock')} <small>직접 적기</small></h3>
     ${list.length ? `<ul class="unl">${list.map(x => `<li><b>${esc(x.d)}</b><span>${x.p ? '전체의 ' + x.p + '%' : ''}</span><em class="${dday(x.d) >= 0 && dday(x.d) <= 7 ? 'soon' : ''}">${ddayTxt(dday(x.d))}</em><button data-unldel="${esc(x.d)}" class="ghost" aria-label="${esc(x.d)} 일정 지우기">✕</button></li>`).join('')}</ul>` : ''}
     <div class="unladd"><input id="unlD" type="date" aria-label="풀리는 날"><input id="unlP" type="number" inputmode="decimal" min="0" max="100" step="0.1" placeholder="물량 %" aria-label="풀리는 물량 퍼센트"><button id="unlAdd" class="solid">추가</button></div>
     <p class="hint3">일정 찾아보기: <a href="https://defillama.com/unlocks" target="_blank" rel="noopener noreferrer">DefiLlama</a> · <a href="https://www.coingecko.com/en/highlights/incoming-token-unlocks" target="_blank" rel="noopener noreferrer">CoinGecko</a><br>적어 두면 30일 전부터 목록에 D-day가 보여요. 유통량 출처: CoinGecko</p>`;
@@ -5394,6 +5394,149 @@ document.addEventListener('keydown', e => {
   const i = L.indexOf(state.market), n = i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1);
   if (L[n]) { select(L[n]); pcMark(true); }
 });
+// ---------- 용어 설명: 용어 옆 '?'를 누르면 쉬운 설명이 뜸 ----------
+// [묶음, 이름, 설명 문단들, 뱃지 글자를 알아보는 규칙(있을 때만)]
+var HELP = {
+  // 차트 지표
+  ma: ['지표', '이동평균선(MA)', ['최근 며칠(봉)의 종가를 평균 내어 이은 선이에요. 자잘한 흔들림을 빼고 큰 방향을 봐요.', '가격이 선 위면 평균보다 비싸게, 아래면 싸게 거래되는 거예요. 숫자가 작을수록 빨리, 클수록 느리게 움직여요.', '이미 지난 가격의 평균이라 방향 전환은 늦게 나타나요.']],
+  ema: ['지표', '지수이동평균선(EMA)', ['이동평균선과 같지만 최근 가격을 더 중요하게 쳐요. 그래서 MA보다 빨리 반응해요.', '빠른 대신 잠깐의 흔들림에도 더 잘 움직여요.']],
+  bb: ['지표', '볼린저밴드', ['가운데 평균선 위아래로 평소 움직이는 폭을 띠로 그린 거예요.', '띠가 좁아지면 조용한 상태, 넓어지면 크게 움직이는 상태예요. 위쪽 띠에 닿으면 평소보다 많이 오른 것, 아래쪽이면 많이 내린 것이에요.', '강한 추세에서는 띠를 타고 계속 가기도 해서, 닿았다고 바로 되돌아오는 건 아니에요.']],
+  ichi: ['지표', '일목균형표', ['전환선·기준선과 앞쪽에 미리 그려지는 구름(선행스팬)으로 추세를 봐요.', '가격이 구름 위면 상승 쪽, 아래면 하락 쪽, 구름 안이면 방향이 애매한 상태로 봐요. 구름이 두꺼울수록 뚫기 어렵다고 여겨요.']],
+  psar: ['지표', '파라볼릭 SAR', ['캔들 위나 아래에 찍히는 점이에요. 점이 아래면 상승 추세, 위면 하락 추세로 봐요.', '점이 반대쪽으로 넘어가면 방향이 바뀐 거예요. 옆으로 움직이는 장에서는 자주 바뀌어 잘 안 맞아요.']],
+  st: ['지표', '슈퍼트렌드', ['추세 방향을 선 하나로 보여 줘요. 초록 선이 캔들 아래면 상승, 분홍 선이 캔들 위면 하락 추세예요. 화살표는 방향이 바뀐 봉이에요.', '평소 움직임(ATR)의 3배만큼 떨어져 선을 긋고, 종가가 선을 넘으면 방향이 바뀌어요.', '횡보장에서는 틀린 신호가 많고, 봉이 끝나기 전 화살표는 사라질 수 있어요.']],
+  vwap: ['지표', 'VWAP(거래량 가중 평균가)', ['오늘 거래된 가격을 거래량까지 따져 평균 낸 값이에요. 오늘 산 사람들의 평균 가격에 가까워요.', '가격이 위에 있으면 오늘 산 사람들이 평균적으로 이익, 아래면 손해인 셈이에요. 매일 오전 9시에 새로 시작해요.']],
+  csr: ['지표', 'My Cloud SR', ['빠른·느린 평균선 사이를 구름으로 칠하고, 가격이 구름까지 되돌아왔을 때 롱·숏 신호를 표시해요. 구름이 초록이면 상승, 빨강이면 하락 쪽이에요.', '위에 나오는 거래 수·승률·R은 지금 불러온 봉으로 지나간 신호를 계산한 값이에요. R은 손절 폭의 몇 배를 벌었는지예요. 앞으로도 그럴 거라는 뜻은 아니에요.']],
+  vol: ['지표', '거래량', ['그 봉 동안 사고판 코인의 양이에요. 막대가 길수록 많이 거래된 거예요.', '거래량이 많이 붙은 움직임은 참여한 사람이 많다는 뜻이라, 적을 때의 움직임보다 더 눈여겨봐요.']],
+  rsi: ['지표', 'RSI', ['최근 오른 힘과 내린 힘을 0~100으로 나타내요. 보통 70 이상을 과매수, 30 이하를 과매도라고 해요.', '과매도는 많이 내렸다는 뜻이지 바닥이라는 뜻은 아니에요. 강하게 내릴 때는 낮은 채로 더 내려가기도 해요.']],
+  srsi: ['지표', '스토캐스틱 RSI', ['RSI가 최근 범위에서 위쪽인지 아래쪽인지를 0~100으로 나타내요. RSI보다 훨씬 빨리 움직여요.', '80 위는 과매수, 20 아래는 과매도예요. 하늘색 %K가 주황색 %D를 위로 넘으면 힘이 위로 도는 것으로 봐요.', '빠른 만큼 틀린 신호도 많아서 ①빠름 ②중간 ③느림을 같이 보기도 해요.']],
+  stoch: ['지표', '스토캐스틱 슬로우', ['지금 가격이 최근 최고가와 최저가 사이 어디쯤인지를 0~100으로 나타내요.', '80 위면 최근 범위의 꼭대기, 20 아래면 바닥 근처예요.']],
+  macd: ['지표', 'MACD', ['빠른 평균선과 느린 평균선의 차이예요. 추세의 방향과 힘을 봐요.', 'MACD 선이 시그널 선을 위로 넘으면 힘이 위로, 아래로 넘으면 힘이 아래로 도는 것으로 봐요. 막대는 두 선의 차이예요.']],
+  sqz: ['지표', '스퀴즈 모멘텀', ['코인은 조용히 눌려 있다가 크게 움직일 때가 많아요. 그 조용한 구간과 힘의 방향을 보여 줘요.', '가운데 띠가 주황이면 눌림, 회색이면 평소예요. 빨간 막대는 위로, 파란 막대는 아래로 가는 힘이고, 진하면 힘이 세지는 중이에요.', '눌림이 풀려도 크게 안 움직이거나 반대로 갈 수 있어요.']],
+  dmi: ['지표', 'DMI · ADX', ['+DI는 오르는 힘, -DI는 내리는 힘이에요. 위에 있는 쪽이 더 세요.', 'ADX는 방향과 상관없이 추세가 얼마나 뚜렷한지예요. 보통 25를 넘으면 추세가 있다고 봐요.']],
+  cci: ['지표', 'CCI', ['가격이 평균에서 얼마나 벗어났는지예요. +100 위면 평소보다 많이 오른 상태, -100 아래면 많이 내린 상태로 봐요.']],
+  willr: ['지표', '윌리엄스 %R', ['최근 범위에서 지금 가격의 위치예요. -20 위면 꼭대기 근처, -80 아래면 바닥 근처예요. 스토캐스틱과 비슷해요.']],
+  mfi: ['지표', 'MFI', ['RSI에 거래량까지 더한 지표예요. 돈이 들어오는지 나가는지를 봐요. 80 위는 과매수, 20 아래는 과매도로 봐요.']],
+  atr: ['지표', 'ATR(평균 변동폭)', ['봉 하나가 평균 얼마나 움직이는지를 가격으로 나타내요. 방향은 알려 주지 않아요.', '값이 크면 많이 출렁이는 코인이라 손절 폭을 정할 때 참고해요.']],
+  obv: ['지표', 'OBV', ['오른 봉의 거래량은 더하고 내린 봉의 거래량은 빼서 쌓은 값이에요.', '가격은 그대로인데 OBV가 오르면 사는 쪽 거래가 많았다는 뜻으로 봐요. 숫자 크기보다 방향을 봐요.']],
+  // 시세 화면
+  book: ['시세', '매수 · 매도 · 봉 마감', ['매수는 사려는 사람이 부른 가장 높은 가격, 매도는 팔려는 사람이 부른 가장 낮은 가격이에요. 바로 사면 매도 가격, 바로 팔면 매수 가격에 거래돼요.', '가운데 막대는 위아래 5칸에 걸린 대기 물량의 비율이에요. 빨강이 길면 사려는 대기 물량이 더 많아요. 대기 주문은 언제든 취소될 수 있어요.', '봉 마감은 지금 봉이 끝날 때까지 남은 시간이에요.']],
+  turnover: ['시세', '거래대금(24시간)', ['지난 24시간 동안 거래된 금액이에요. 클수록 사고팔기 쉽고, 작으면 조금만 거래해도 가격이 크게 움직여요.']],
+  spark: ['시세', '흐름', ['최근 가격을 작은 선으로 그린 거예요. 지금 고른 차트 간격을 기준으로 해요.']],
+  kimp: ['시세', '김프(김치 프리미엄)', ['업비트 가격이 해외(바이낸스)보다 얼마나 비싼지예요. +2%면 국내가 2% 더 비싸요. 마이너스면 국내가 더 싸고 역프라고 해요.']],
+  fund: ['시세', '펀딩비', ['선물에서 롱과 숏이 정해진 시간마다 주고받는 돈이에요. 플러스면 롱이 숏에게, 마이너스면 숏이 롱에게 내요.', '플러스로 크면 롱에 많이 몰렸다는 뜻이에요.']],
+  fut: ['시세', '선물 · 무기한 선물', ['코인을 직접 갖지 않고 가격이 오를지 내릴지에 거는 거래예요. 무기한은 만기가 없다는 뜻이에요.', '빌린 힘(레버리지)을 쓸 수 있어 이익도 손해도 커져요.'], /^선물$/],
+  ma20: ['시세', 'MA20 · MA50 · MA200', ['비트코인 일봉의 20일·50일·200일 평균 가격이에요. 단기·중기·장기 흐름으로 봐요.', '‘위 8일째’는 8일 연속 그 평균보다 높게 마감했다는 뜻이에요. 오전 9시에 마감된 봉으로 세요.']],
+  fng: ['시세', '공포·탐욕 지수', ['시장 분위기를 0~100으로 나타내요. 0에 가까우면 모두 겁먹은 상태, 100에 가까우면 모두 들뜬 상태예요. 하루에 한 번 바뀌어요.']],
+  dom: ['시세', 'BTC 도미넌스', ['전체 코인 시가총액 가운데 비트코인이 차지하는 비율이에요.', '오르면 돈이 비트코인으로 몰리는 것, 내리면 다른 코인(알트)으로 퍼지는 것으로 봐요.']],
+  high1: ['시세', '1년 고점 대비', ['지난 1년 가장 높았던 가격에서 지금 얼마나 내려와 있는지예요.']],
+  cap: ['시세', '시총(시가총액)', ['가격 × 시장에 풀린 코인 수예요. 코인의 덩치예요. 작을수록 적은 돈에도 가격이 크게 움직여요.'], /^시총/],
+  supply: ['시세', '유통량', ['만들어진 코인 가운데 실제로 시장에 풀려 거래되는 양이에요.', '‘유통 28%뿐’은 72%가 아직 묶여 있다는 뜻이고, 나중에 풀리면 파는 물량이 될 수 있어요. ‘유통 +3%’는 최근 7일쯤 사이 풀린 물량이 그만큼 늘었다는 뜻이에요.'], /^유통/],
+  unlock: ['시세', '락업 · 락업 해제', ['팀이나 투자자의 코인을 정해진 날까지 못 팔게 묶어 두는 게 락업이에요. 그날이 되면 풀려서 팔 수 있어요.', '‘락업 D-7’은 직접 적어 둔 해제일까지 7일 남았다는 뜻이에요.'], /^락업/],
+  // 목록 뱃지
+  warn: ['뱃지', '유의', ['업비트가 거래 유의 종목으로 지정한 코인이에요. 문제가 해결되지 않으면 거래 지원이 끝날(상장폐지) 수 있어요.'], /^유의$/],
+  caution: ['뱃지', '주의', ['업비트가 띄운 시장 경보예요. 급등락(가격이 크게 움직임), 거래량(거래 급증), 입금(업비트로 들어온 코인 급증), 가격차(해외와 가격 차이), 소수계정(적은 계정에 거래 집중)이 있어요.'], /^주의 /],
+  brsi: ['뱃지', 'RSI 숫자 뱃지', ['지금 고른 차트 간격의 RSI가 30 이하이거나 70 이상일 때만 떠요. 30 이하는 많이 내린 상태, 70 이상은 많이 오른 상태예요.'], /^RSI/],
+  bsr: ['뱃지', 'SR▲ · SR▼', ['방금 닫힌 봉에서 My Cloud SR 지표의 신호가 나온 거예요. ▲는 롱(오르는 쪽), ▼는 숏(내리는 쪽) 신호예요.'], / SR[▲▼]/],
+  bvol: ['뱃지', '거래량×3', ['방금 닫힌 봉의 거래량이 앞 20봉 평균의 몇 배인지예요. ▲는 오른 봉, ▼는 내린 봉이에요.'], /거래량×/],
+  bnew: ['뱃지', 'NEW', ['자동 폴더에 새로 들어온 코인이에요. 언제 들어왔는지 같이 보여요.'], /^NEW/],
+  btrk: ['뱃지', '추적', ['‘추적 시작’을 누른 때의 가격에서 지금까지 얼마나 움직였는지예요. 실제로 산 것과는 상관없어요.'], /^추적/],
+  bmine: ['뱃지', '내 +○% · 평단', ['평단은 내가 산 평균 가격이에요. ‘평단’에 적어 둔 가격으로 계산한 내 수익률이 뱃지로 떠요. 수수료는 넣지 않았어요.'], /^내 /],
+  bdump: ['과매도·추세 폴더', '거래 ○배 급락', ['최근 5일 안에 거래대금이 평소(앞 20일 평균)의 2배를 넘으면서 하루에 5% 넘게 내린 날이 있었다는 뜻이에요.', '많이 던져진 흔적일 뿐이고, 지난 기록에서 이런 코인이 더 잘 오르지는 않았어요.'], /급락/],
+  brsid: ['과매도·추세 폴더', '일봉 RSI', ['하루짜리 봉으로 계산한 RSI예요. 어제 마감 값과 비교해 오르는 중인지 내려가는 중인지도 보여요. 과매도 관찰 폴더는 35 이하를 모아요.'], /^일봉 RSI/],
+  bbot: ['과매도·추세 폴더', '바닥권 ○일째', ['일봉 RSI가 35 이하로 내려온 지 며칠째인지예요. 가격이 바닥이라는 뜻은 아니에요.'], /^바닥권/],
+  b60: ['과매도·추세 폴더', '60일 최저 · 60일 저점보다', ['지난 60일 가장 낮은 종가와 지금 가격을 비교한 거예요. ‘60일 최저’면 그보다 더 내려온 상태예요.'], /^60일/],
+  bstar: ['과매도·추세 폴더', '★ 거래 붙고 버팀', ['최근 3일 거래대금이 평소의 1.5배를 넘는데 가격은 크게 밀리지 않은 코인이에요. 관찰용 표시이고 오른다는 뜻은 아니에요.'], /^★/],
+  bvol3: ['과매도·추세 폴더', '거래대금 ○배', ['거래대금이 앞 20일 평균의 몇 배인지예요. ‘3일’은 최근 3일 평균, ‘돌파일’은 추세선을 넘은 날의 값이에요.'], /거래대금 [\d.]+배/],
+  bhold: ['과매도·추세 폴더', '가격 유지 · 비트보다 · 비트 하락 버팀', ['‘5일 가격 유지’는 5일 동안 3% 안에서 움직인 것, ‘7일 비트보다’는 7일 수익률이 비트코인보다 높은 것이에요.', '‘비트 하락 5일 버팀’은 최근 14일 중 비트코인이 내린 5일 동안, 합쳐서 비트코인보다 덜 내렸다는 뜻이에요.'], /가격 유지|비트보다|버팀$/],
+  btrd: ['과매도·추세 폴더', '하락 추세선 돌파', ['고점들을 이은 내리막 선을 종가가 위로 넘었다는 뜻이에요. ‘10/6·11/20 고점 연결’은 어느 날 고점을 이은 선인지예요.', '넘었다가 다시 내려오는 경우도 많아요.'], /추세선|고점 연결/],
+  bma20: ['과매도·추세 폴더', 'MA20 뱃지', ['일봉 20일 평균 가격과 비교한 거예요. ‘MA20 위 +5%’는 평균보다 5% 높다는 뜻, ‘MA20 돌파’는 최근 평균 위로 올라섰다는 뜻이에요.'], /^MA20/],
+  bhigh: ['과매도·추세 폴더', '20일 신고가 · 상승 추세 · 과열 주의', ['‘20일 신고가’는 최근 20일 종가보다 높은 것, ‘상승 추세’는 가격이 20일선 위이고 20일선도 60일선 위에서 오르는 중인 것이에요.', '‘과열 주의’는 일봉 RSI가 75 이상이거나 하루에 15% 넘게 오른 것이에요.'], /신고가|상승 추세|과열/],
+  // 가상매매
+  side: ['가상매매', '롱 · 숏', ['롱은 오르면 이익, 숏은 내리면 이익인 거래예요. 숏은 가격이 오르면 손해예요.'], /^(롱|숏)×/],
+  otype: ['가상매매', '시장가 · 지정가', ['시장가는 지금 가격에 바로 사고파는 것, 지정가는 내가 정한 가격이 오면 사고파는 거예요. 지정가는 그 가격이 안 오면 거래되지 않아요.'], /지정가 대기/],
+  margin: ['가상매매', '증거금', ['이 거래에 거는 내 돈이에요. 증거금 100만 원에 레버리지 5배면 500만 원어치를 거래하는 셈이에요.']],
+  lev: ['가상매매', '레버리지 · 청산가', ['가진 돈의 몇 배로 거래할지예요. 5배면 가격이 1% 움직일 때 내 돈은 5% 움직여요.', '반대로 많이 가면 증거금이 모두 사라지는데, 그 가격이 청산가예요. 5배면 약 20%, 20배면 약 5%만 반대로 가도 청산돼요.']],
+  sltp: ['가상매매', '손절가 · 익절가', ['손절가는 손해가 더 커지기 전에 끝낼 가격, 익절가는 이익을 챙기고 끝낼 가격이에요. 적어 두면 앱이 켜져 있는 동안 그 가격에서 자동으로 끝내요.']],
+};
+const HELP_OF = id => (id === 'srsi2' || id === 'srsi3' ? 'srsi' : id);
+function qm(id) {
+  id = HELP_OF(id);
+  const h = HELP[id];
+  // 진짜 button으로 하면 label 안에서 체크박스·입력칸 대신 이 버튼이 눌린 것으로 처리돼 켜고 끄기가 안 됨
+  return `<span role="button" tabindex="0" class="qm" data-help="${id}" aria-label="${h ? h[1] + ' 설명' : '용어 설명'}">?</span>`;
+}
+for (const s of document.querySelectorAll('[data-qm]')) s.outerHTML = qm(s.dataset.qm);
+const helpItem = (id, open) => `<details class="hp" ${open ? 'open' : ''}><summary>${esc(HELP[id][1])}</summary>${HELP[id][2].map(t => `<p>${esc(t)}</p>`).join('')}</details>`;
+// 지금 목록에 떠 있는 뱃지·지금 켜 둔 지표를 먼저 보여 줌
+function helpNow(id) {
+  if (id === '@chart') return ['지금 켜 둔 지표', [...new Set(IND.filter(d => d.on && HELP[HELP_OF(d.id)]).map(d => HELP_OF(d.id)))]];
+  const tx = [...$('wl').querySelectorAll('.bd,.ex')].map(e => e.textContent.trim());
+  const ids = Object.keys(HELP).filter(k => HELP[k][3] && tx.some(t => HELP[k][3].test(t)));
+  if ($('wl').querySelector('.spark')) ids.push('spark');
+  if (rowOpt('turnover')) ids.push('turnover');
+  if (rowOpt('kimp')) ids.push('kimp', 'fund');
+  return ['지금 목록에 보이는 것', ids];
+}
+function helpRender(first, title) {
+  const groups = {};
+  for (const k of Object.keys(HELP)) (groups[HELP[k][0]] = groups[HELP[k][0]] || []).push(k);
+  const tags = Object.values(TAG_INFO).map(([n, d]) => `<details class="hp"><summary>${esc(n)}</summary><p>${esc(d)}</p></details>`).join('');
+  $('helpBody').innerHTML = (first.length ? `${title ? `<h3>${title}</h3>` : ''}<div class="hpg">${first.map(k => helpItem(k, first.length === 1)).join('')}</div>` : '')
+    + `<div id="helpAll" ${first.length ? 'hidden' : ''}><input id="helpQ" type="search" placeholder="용어 찾기 (예: 김프)" aria-label="용어 찾기" autocomplete="off">`
+    + Object.entries(groups).map(([g, ks]) => `<section><h3>${g}</h3><div class="hpg">${ks.map(k => helpItem(k)).join('')}</div></section>`).join('')
+    + `<section><h3>코인 종류</h3><div class="hpg">${tags}</div></section><p id="helpNone" class="hint3" hidden>찾는 용어가 없어요.</p></div>`
+    + (first.length ? '<button type="button" id="helpMore" class="ghost">모든 용어 보기</button>' : '');
+}
+function openHelp(id) {
+  if (id[0] === '@') { const [t, ids] = helpNow(id); helpRender(ids, t); } else helpRender(HELP[id] ? [id] : [], '');
+  if (!$('helpDlg').open) $('helpDlg').showModal();
+  $('helpDlg').scrollTop = 0;
+}
+$('helpDlg').addEventListener('click', e => {
+  if (e.target === $('helpDlg') || e.target.closest('[data-helpclose]')) { $('helpDlg').close(); return; }
+  if (e.target.id === 'helpMore') { $('helpAll').hidden = false; e.target.remove(); $('helpAll').scrollIntoView({ block: 'start' }); }
+});
+$('helpDlg').addEventListener('input', e => {
+  if (e.target.id !== 'helpQ') return;
+  const q = e.target.value.trim().toLowerCase().replace(/\s/g, '');
+  let n = 0;
+  for (const s of $('helpAll').querySelectorAll('section')) {
+    let k = 0;
+    for (const d of s.querySelectorAll('.hp')) { const ok = !q || d.textContent.toLowerCase().replace(/\s/g, '').includes(q); d.hidden = !ok; if (ok) k++; }
+    s.hidden = !k; n += k;
+  }
+  $('helpNone').hidden = n > 0;
+});
+// 시세가 올 때마다 다시 그려지는 자리에도 있어서, 클릭 대신 누른 곳과 뗀 곳으로 판정(그 사이 버튼이 새것으로 바뀌어도 열림)
+{
+  let down = null, eat = false;
+  document.addEventListener('pointerdown', e => {
+    eat = false;
+    const b = e.target.closest?.('[data-help]');
+    down = b && !e.button ? { id: b.dataset.help, x: e.clientX, y: e.clientY } : null;
+    if (b) e.stopPropagation();
+  }, true);
+  document.addEventListener('touchstart', e => { if (e.target.closest?.('[data-help]')) e.stopPropagation(); }, { capture: true, passive: true });
+  document.addEventListener('pointercancel', () => { down = null; }, true);
+  document.addEventListener('pointerup', e => {
+    if (!down) return;
+    const d = down; down = null;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 12) return;
+    eat = true; setTimeout(() => { eat = false; }, 400);
+    openHelp(d.id);
+  }, true);
+  document.addEventListener('click', e => {
+    const b = e.target.closest?.('[data-help]');
+    if (!b && !eat) return;
+    e.preventDefault(); e.stopPropagation();
+    if (b && !eat && !e.detail) openHelp(b.dataset.help); // 화면 읽기 도구·키보드로 누름
+    eat = false;
+  }, true);
+  document.addEventListener('keydown', e => {
+    const b = e.target.closest?.('span[data-help]');
+    if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); openHelp(b.dataset.help); }
+  }, true);
+}
 // ---------- 시작 ----------
 renderTF();
 buildIndicators();
@@ -5409,7 +5552,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 74';
+$('ver').textContent = '버전 75';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
