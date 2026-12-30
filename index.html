@@ -167,6 +167,10 @@
   <div class="dlghead"><b id="pfTitle">필터</b><button class="close" data-pfclose>닫기</button></div>
   <div id="pfBody"></div>
 </dialog>
+<dialog id="fwDlg" class="dlg flagdlg" aria-labelledby="fwTitle">
+  <div class="dlghead"><b id="fwTitle">관찰 기록 · 3일 눌림</b><button class="close" data-fwclose>닫기</button></div>
+  <div id="fwBody"></div>
+</dialog>
 <dialog id="plDlg" class="dlg flagdlg" aria-labelledby="plTitle">
   <div class="dlghead"><b id="plTitle">변화</b><button class="close" data-plclose>닫기</button></div>
   <div id="plBody"></div>
@@ -292,6 +296,7 @@
     <div class="ptabs" role="tablist">
       <button role="tab" data-ptab="order">주문</button>
       <button role="tab" data-ptab="acct">내 가상 계좌</button>
+      <button type="button" data-fwopen aria-haspopup="dialog">관찰 기록</button>
     </div>
     <div id="pfOrder">
       <div id="pfPos"></div>

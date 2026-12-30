@@ -3215,7 +3215,7 @@ function pkFilters() {
   if (el.hidden) return;
   // 켜 둔 조건은 옆에 보여 주고, 누르면 바로 풀림
   const w = pkWait(), on = [...PF.caps.map(i => ['cap' + i, '시총 ' + PF_CAPS[i][2]]), ...(PF.fl ? [['fl', '유통 80%↑']] : []), ...(PF.cau ? [['cau', '주의 빼기']] : [])];
-  const h = `<button data-pfopen aria-haspopup="dialog" aria-pressed="${on.length > 0}"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M7 12h10M10 19h4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>필터${on.length ? ' ' + on.length : ''}</button>` + (state.fi === LOW_FI ? `<button data-pfdmp aria-pressed="${!!PF.dmp}">거래 터진 급락만 <small>${LOW.items.filter(c => LOW.dump[c] && pkFit(c)).length}</small></button>` : '') + (state.fi === DVG_FI ? `<button data-pftch aria-pressed="${!!PF.tch}">슈퍼트렌드 터치 <small>${DVF.items.filter(c => dvfTch(c) && pkFit(c)).length}</small></button><button data-pfvup aria-pressed="${!!PF.vup}">거래 늘어난 것만 <small>${DVF.items.filter(c => dvfUp(c) && pkFit(c)).length}</small></button>` : '') + plBtn()
+  const h = `<button data-pfopen aria-haspopup="dialog" aria-pressed="${on.length > 0}"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M7 12h10M10 19h4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>필터${on.length ? ' ' + on.length : ''}</button>` + (state.fi === LOW_FI ? `<button data-fwopen aria-haspopup="dialog">관찰 기록</button><button data-pfdmp aria-pressed="${!!PF.dmp}">거래 터진 급락만 <small>${LOW.items.filter(c => LOW.dump[c] && pkFit(c)).length}</small></button>` : '') + (state.fi === DVG_FI ? `<button data-pftch aria-pressed="${!!PF.tch}">슈퍼트렌드 터치 <small>${DVF.items.filter(c => dvfTch(c) && pkFit(c)).length}</small></button><button data-pfvup aria-pressed="${!!PF.vup}">거래 늘어난 것만 <small>${DVF.items.filter(c => dvfUp(c) && pkFit(c)).length}</small></button>` : '') + plBtn()
     + on.map(([k, t]) => `<button data-pfoff="${k}" class="pfchip" aria-label="${t} 조건 풀기">${t} ✕</button>`).join('') + (w ? `<small>${w}개 확인 중</small>` : '');
   if (el.innerHTML !== h) el.innerHTML = h;
   if ($('pfDlg').open) pfRender();
@@ -4218,6 +4218,59 @@ async function futShow() {
   put(futHtml(s, f.status === 'fulfilled' ? f.value : null, o.status === 'fulfilled' ? o.value : null));
 }
 $('flagBar').addEventListener('click', futShow);
+// ---------- 관찰 기록: 서버가 매일 조건에 맞는 코인을 자동으로 적고 3일 뒤 결과를 남김(모두에게 같은 기록) ----------
+var FWD = { at: 0, d: null, err: false };
+const FW_N = 80, FW_D = 60; // 판단 기준: 끝난 거래 80번과 60일이 모두 넘으면
+const fwPct = v => `<em class="${cls(v)}">${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%</em>`;
+async function fwGet() {
+  if (FWD.d && Date.now() - FWD.at < 60000) return;
+  if (!proxyBase) throw new Error('no relay');
+  const r = await fetch(proxyBase + '/v1/forward', { signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const o = await r.json(), day = s => (/^\d{4}-\d\d-\d\d$/.test(s) ? s : null);
+  if (!day(o.start) || !Array.isArray(o.tr)) throw new Error('bad');
+  FWD.d = { start: o.start, done: day(o.done), last: o.last && Array.isArray(o.last.sig) ? o.last : null, tr: o.tr.filter(x => x && day(x.d) && CODE_RE.test(x.m) && x.p > 0).map(x => ({ d: x.d, m: x.m, p: +x.p, r: Number.isFinite(x.r) ? x.r : null, tp: !!x.tp, k: +x.k || 3, base: Number.isFinite(x.base) ? x.base : null })) };
+  FWD.at = Date.now();
+}
+function fwStat(tr) {
+  const a = tr.filter(x => x.r != null), avg = l => (l.length ? l.reduce((s, x) => s + x, 0) / l.length : 0), by = {};
+  a.forEach(x => { by[x.d] = (by[x.d] || 0) + x.r; });
+  const top = Object.keys(by).sort((p, q) => by[q] - by[p]).slice(0, 3), b = a.filter(x => x.base != null);
+  return { n: a.length, avg: avg(a.map(x => x.r)), win: a.length ? a.filter(x => x.r > 0).length / a.length : 0, base: b.length ? avg(b.map(x => x.base)) : null, rest: avg(a.filter(x => !top.includes(x.d)).map(x => x.r)) };
+}
+const fwDay = s => `${+s.slice(5, 7)}/${+s.slice(8)}`, fwAdd = (s, k) => new Date(Date.parse(s + 'T00:00:00Z') + k * 864e5).toISOString().slice(0, 10);
+function fwHtml() {
+  const rule = `<div class="fwrule"><b>사는 조건</b> 일봉 RSI 40~55, 3일 연속 하락, 거래대금이 적은 편(하위 40%)<br><b>파는 방법</b> +10%에 익절, 아니면 3일 뒤 종가<br><b>비용</b> 한 번에 0.2% 뺌</div>`;
+  const d = FWD.d;
+  if (!d) return rule + `<p class="hint3">${FWD.err ? '기록을 받지 못했어요. 잠시 뒤 다시 열어 주세요.' : '불러오는 중이에요…'}</p>`;
+  const s = fwStat(d.tr), open = d.tr.filter(x => x.r == null), end = d.tr.filter(x => x.r != null), days = d.done ? Math.max(0, Math.round((Date.parse(d.done) - Date.parse(d.start)) / 864e5) + 1) : 0;
+  const ok = s.n >= FW_N && days >= FW_D, pass = ok && s.avg > 0 && s.rest > 0 && (s.base == null || s.avg > s.base);
+  const verdict = !ok ? `<p class="fwv">아직 판단하기 일러요. <b>거래 ${s.n}/${FW_N}번 · ${days}/${FW_D}일</b><i style="width:${Math.round(100 * Math.min(1, s.n / FW_N, days / FW_D))}%"></i></p>`
+    : `<p class="fwv ${pass ? 'ok' : 'no'}"><b>${pass ? '지금까지는 통과예요' : '통과하지 못했어요'}</b> 평균이 플러스이고, 가장 좋은 3일을 빼도 플러스이고, 아무 코인보다 나아야 통과예요.</p>`;
+  const tile = (a, b) => `<div><small>${a}</small><b>${b}</b></div>`;
+  const row = x => { const px = state.tickers[x.m]?.price, r = x.r != null ? x.r : px ? px / x.p - 1 : null; return `<li><button data-fwgo="${esc(x.m)}"><span class="plh"><b>${esc(labelOf(x.m))}</b>${r == null ? '' : fwPct(r)}</span><span class="plr">${x.r == null ? `${fwDay(fwAdd(x.d, 1))} 오전 9시에 ${fmtP(x.m, x.p)}원 · ${fwDay(fwAdd(x.d, 4))} 오전 9시까지` : `${fwDay(fwAdd(x.d, 1))} 매수 · ${x.tp ? `${x.k}일째 익절` : '3일 뒤 매도'}`}</span></button></li>`; };
+  return rule + verdict + (s.n ? `<div class="fwt">${tile('한 번 평균', fwPct(s.avg))}${tile('이긴 비율', Math.round(s.win * 100) + '%')}${tile('아무 코인이나', s.base == null ? '-' : fwPct(s.base))}${tile('최고 3일 빼면', fwPct(s.rest))}</div>` : '')
+    + `<h3>지금 보유 중 ${open.length}</h3>${open.length ? `<ul class="pll">${open.map(row).join('')}</ul>` : `<p class="hint3">${d.tr.length ? '지금은 없어요.' : `${fwDay(fwAdd(d.start, 1))} 오전 9시에 마감되는 일봉부터 기록해요.`}</p>`}`
+    + (end.length ? `<h3>끝난 기록 ${end.length}</h3><ul class="pll">${end.slice(0, 60).map(row).join('')}</ul>${end.length > 60 ? '<p class="hint3">최근 60개만 보여요. 위 성적은 모두 더한 값이에요.</p>' : ''}` : '')
+    + `<p class="hint3">사라는 신호가 아니에요. 과거 1년 9개월에서는 평균 +0.5%였지만 며칠의 큰 상승에 기댄 결과라, 앞으로도 맞는지 확인하는 중이에요. 앱을 꺼도 매일 오전 9시 5분쯤 자동으로 적고, 지난 기록은 고치지 않아요.${d.last ? ` 마지막 확인: ${fwDay(fwAdd(d.last.d, 1))} 오전 9시 마감, ${+d.last.n || 0}개 코인 비교.` : ''}</p>`;
+}
+async function fwOpen() {
+  const put = () => { const h = fwHtml(); if ($('fwBody').innerHTML !== h) $('fwBody').innerHTML = h; };
+  FWD.err = false; put();
+  if (!$('fwDlg').open) $('fwDlg').showModal();
+  $('fwDlg').scrollTop = 0;
+  try { await fwGet(); } catch { FWD.err = true; }
+  put();
+  // 보유 중인 코인의 지금 가격
+  const miss = FWD.d ? [...new Set(FWD.d.tr.filter(x => x.r == null && !state.tickers[x.m]).map(x => x.m))].slice(0, 60) : [];
+  if (miss.length) { try { for (const t of await upbitSnapshot(miss)) if (!state.tickers[t.code]) state.tickers[t.code] = t; put(); } catch {} }
+}
+$('fwDlg').addEventListener('click', e => {
+  if (e.target === $('fwDlg') || e.target.closest('[data-fwclose]')) { $('fwDlg').close(); return; }
+  const go = e.target.closest('[data-fwgo]');
+  if (go) { $('fwDlg').close(); if ($('paperDlg').open) $('paperDlg').close(); select(go.dataset.fwgo); location.hash = 'chart'; }
+});
+document.addEventListener('click', e => { if (e.target.closest('[data-fwopen]')) fwOpen(); });
 // ---------- 매물대(볼륨 프로파일): 화면에 보이는 봉의 거래량을 가격대별로 쌓아 오른쪽에 가로 막대로 ----------
 // 봉 하나의 거래량은 그 봉의 저가~고가에 고르게 나눠 담음(체결 하나하나의 가격은 받지 않으므로 어림값)
 function volProfile(cs, from, to, n, vaPct) {
@@ -5945,7 +5998,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 84';
+$('ver').textContent = '버전 85';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
