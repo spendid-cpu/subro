@@ -2821,6 +2821,7 @@ async function loadPremium() {
     prem.map = map;
     favs().forEach(c => updateRow(c));
     renderMacro();
+    futScan();
   } catch { prem.at = 0; }
 }
 setInterval(() => { if (!$('vWatch').hidden && document.visibilityState === 'visible') loadPremium(); }, 60000);
@@ -3014,7 +3015,7 @@ async function loadFlags() {
 }
 const flagShort = k => (FLAG_KO[k] ? FLAG_KO[k][0] : '기타');
 function flagBadge(code) {
-  const f = FLAG && FLAG.map[code], sup = SUP ? supplyBadge(code) : '';
+  const f = FLAG && FLAG.map[code], sup = futBadge(code) + (SUP ? supplyBadge(code) : '');
   if (!f) return sup;
   return (f.w ? '<i class="bd fwarn">유의</i>' : '') + (f.c.length ? `<i class="bd fcau">주의 ${f.c.map(flagShort).join('·')}</i>` : '') + sup;
 }
@@ -4143,6 +4144,80 @@ async function newsShow() {
   }
 }
 $('flagBar').addEventListener('click', newsShow);
+// ---------- 선물 상황: 바이낸스 펀딩비 3일 평균과 미결제약정 3일 변화 ----------
+// 2년 기록에서 펀딩비 3일 평균이 하루 -0.2%보다 낮은 코인은 그 뒤 14일 성적이 뚜렷이 나빴음 → 목록에 경고
+var FUT = { map: {}, busy: false, oi: {} }; // 선물 기호 → { at, d: 하루 평균 %, n, h: 자료 길이(시간) }
+const FUT_BAD = -0.2, FUT_H = 3600e3;
+try { const o = JSON.parse(store.get('fut', '{}')); for (const [k, v] of Object.entries(o && typeof o === 'object' ? o : {})) if (/^[A-Z0-9]+$/.test(k) && v && Number.isFinite(v.d) && v.h > 0 && Date.now() - v.at < 12 * FUT_H && v.at <= Date.now()) FUT.map[k] = { at: v.at, d: v.d, h: v.h }; } catch {}
+// 업비트 코인에 맞는 선물 기호. 이름만 같은 다른 코인은 가격이 크게 다르므로 뺌
+function futSym(code) {
+  if (exOf(code) === 'binance') return code.slice(3);
+  const b = labelOf(code), t = state.tickers[code], u = state.tickers['KRW-USDT'];
+  for (const [p, k] of [['', 1], ['1000', 1e3], ['1000000', 1e6]]) {
+    const s = p + b + 'USDT', m = prem.map[s];
+    if (!m) continue;
+    if (!(t && u && t.price > 0 && u.price > 0 && m.mark > 0) || Math.abs(Math.log(t.price * k / (m.mark * u.price))) > 0.3) continue;
+    return s;
+  }
+  return null;
+}
+async function futFund(s) {
+  const now = Date.now(), r = (await getJSON(`${BINANCE}/fundingRate?symbol=${encodeURIComponent(s)}&startTime=${now - 72 * FUT_H}&limit=1000`))
+    .map(x => [+x.fundingTime, +x.fundingRate]).filter(x => x[0] > now - 72 * FUT_H && x[0] <= now + 60000 && Number.isFinite(x[1]));
+  const h = r.length ? (now - r[0][0]) / FUT_H : 0;
+  const o = { at: now, d: r.reduce((a, x) => a + x[1], 0) * 100 / 3, h };
+  FUT.map[s] = o;
+  return o;
+}
+const futBad = o => !!o && o.h >= 60 && o.d < FUT_BAD; // 상장한 지 얼마 안 돼 3일치가 없으면 판단하지 않음
+function futBadge(code) {
+  if (!FUT) return '';
+  const s = futSym(code), o = s && FUT.map[s];
+  return futBad(o) && Date.now() - o.at < 12 * FUT_H ? `<i class="bd fcau">펀딩 경고 ${o.d.toFixed(1)}%</i>` : '';
+}
+// 지금 펀딩비가 마이너스인 코인만 지난 3일치를 확인(1시간에 한 번, 한 번에 40개까지)
+async function futScan() {
+  if (FUT.busy || !navigator.onLine || !Object.keys(prem.map).length) return;
+  FUT.busy = true;
+  const codes = new Set([...Object.keys(state.markets).filter(c => c.startsWith('KRW-')), ...favs()]), want = new Map();
+  for (const c of codes) {
+    const s = futSym(c), p = s && prem.map[s], o = s && FUT.map[s];
+    if (!p || (o && Date.now() - o.at < FUT_H)) continue;
+    if (p.fund < -0.00005 || futBad(o)) want.set(s, p.fund);
+  }
+  let n = 0, bad = 0;
+  for (const [s] of [...want].sort((a, b) => a[1] - b[1]).slice(0, 40)) {
+    try { await futFund(s); n++; } catch { if (++bad >= 3) break; }
+    await sleep(200);
+  }
+  if (n) { store.set('fut', JSON.stringify(FUT.map)); renderFlags(); }
+  FUT.busy = false;
+}
+async function futOi(s) {
+  const h = FUT.oi[s];
+  if (h && Date.now() - h.at < 600000) return h.v;
+  const r = (await getJSON(`${BINANCE.replace('/fapi/v1', '')}/futures/data/openInterestHist?symbol=${encodeURIComponent(s)}&period=4h&limit=19`)).map(x => [+x.timestamp, +x.sumOpenInterest]).filter(x => x[0] > 0 && x[1] > 0).sort((a, b) => a[0] - b[0]);
+  const v = r.length >= 19 ? r[r.length - 1][1] / r[0][1] - 1 : null;
+  FUT.oi[s] = { at: Date.now(), v };
+  return v;
+}
+function futHtml(s, f, oi, busy) {
+  const head = `<h3>선물 상황 ${qm('fut')}</h3>`;
+  if (!s) return Object.keys(prem.map).length ? head + '<p class="hint3">바이낸스 선물에서 이 코인을 찾지 못했어요.</p>' : head + '<p class="hint3">바이낸스 자료를 받지 못했어요.</p>';
+  if (busy) return head + '<p class="hint3">불러오는 중이에요…</p>';
+  const row = (a, b, c) => `<div class="futr"><span>${a}</span><b>${b}</b><small>${c}</small></div>`;
+  const fr = !f ? row('펀딩비', '-', '받지 못했어요') : f.h < 60 ? row('펀딩비 3일 평균', '-', '선물 상장한 지 3일이 안 됐어요') : row('펀딩비 3일 평균', `하루 ${f.d >= 0 ? '+' : ''}${f.d.toFixed(2)}%`, futBad(f) ? '숏에 많이 몰림' : f.d < -0.03 ? '숏이 조금 많음' : f.d > 0.06 ? '롱에 많이 몰림' : '보통');
+  const or = row('미결제약정 3일 변화', oi == null ? '-' : `${oi >= 0 ? '+' : ''}${(oi * 100).toFixed(0)}%`, oi == null ? '받지 못했어요' : oi > 0.2 ? '선물 거래가 빠르게 몰림' : oi < -0.15 ? '선물에서 많이 빠져나감' : '보통');
+  return head + fr + or + (futBad(f) ? `<p class="futw">지난 2년에 이런 코인은 2주 뒤 평균 7~9% 내렸어요. 같은 날 다른 코인보다 3~5%p 나빴어요.${oi > 0.2 ? ' 미결제약정까지 늘어난 경우도 비슷하게 나빴어요.' : ''} 짧게 튀는 경우도 있어 숏 신호는 아니에요.</p>` : '');
+}
+async function futShow() {
+  const code = state.market, s = futSym(code), put = h => { if (state.market === code) $('futBody').innerHTML = h; };
+  put(futHtml(s, null, null, !!s));
+  if (!s) return;
+  const h = FUT.map[s], [f, o] = await Promise.allSettled([h && Date.now() - h.at < 600000 ? h : futFund(s), futOi(s)]);
+  put(futHtml(s, f.status === 'fulfilled' ? f.value : null, o.status === 'fulfilled' ? o.value : null));
+}
+$('flagBar').addEventListener('click', futShow);
 // ---------- 매물대(볼륨 프로파일): 화면에 보이는 봉의 거래량을 가격대별로 쌓아 오른쪽에 가로 막대로 ----------
 // 봉 하나의 거래량은 그 봉의 저가~고가에 고르게 나눠 담음(체결 하나하나의 가격은 받지 않으므로 어림값)
 function volProfile(cs, from, to, n, vaPct) {
@@ -5757,6 +5832,8 @@ var HELP = {
   bdvf: ['과매도·추세 폴더', '상승 다이버전스 폴더', ['일봉에서 가격 저점은 더 내려갔는데 RSI 저점은 올라간 코인이에요. 확정된 지 14일이 지나거나 두 번째 저점 아래로 내려가면 빠져요.', '‘두 번째 저점보다 +○%’가 크면 이미 많이 오른 거예요. ‘오늘 거래 ○배’는 최근 20일 평균과 비교한 24시간 거래대금이에요. ‘거래 늘어난 것만’을 누르면 2배 이상인 코인만 많이 늘어난 순서로 보여요. ‘거래 적음’은 하루 10억 원이 안 되는 코인이라 사고팔기 어렵고 크게 출렁일 수 있어요.'], /^(다이버전스 |두 번째 저점|오늘 거래|거래 적음|RSI \d+\.\d → |\d+\/\d+·\d+\/\d+ 저점)/],
   btch: ['과매도·추세 폴더', '슈퍼트렌드 터치', ['상승 다이버전스의 두 번째 저점이 나온 뒤, 일봉 슈퍼트렌드 하락선(분홍 선)에 고가가 2% 안까지 다가간 횟수예요. 3일 안에 또 닿으면 한 번으로 세요. 설정은 기본값(10, 3)이에요.', '‘선까지 ○%’는 지금 가격에서 더 올라야 넘는 폭이에요. ‘터치 뒤 돌파’는 최근 5일 안에 그 선을 넘은 코인이에요.', '지난 2년 기록에서 선에 닿은 날부터 14일 안에 넘은 경우는 첫 번째 터치 48%, 두 번째부터 54%였어요. 하지만 넘었다고 더 오르지는 않았어요. 한 번 닿은 뒤 넘은 날 샀다면 14일 뒤 오른 경우는 36%였어요.'], /^슈퍼트렌드 \d+번 터치/],
   news: ['시세', '소식', ['업비트 공지와 코인 언론사(블록미디어·코인리더스·디지털투데이·코인텔레그래프·코인데스크·디크립트)의 새 글 제목에서 이 코인 이름을 찾아 보여 줘요. 누르면 원문이 열려요.', '뉴스가 있다고 그 때문에 움직였다는 뜻은 아니에요. 이미 오른 뒤에 나오는 기사도 많아요. 영어 기사는 코인 기호로만 찾아서 빠지거나 다른 내용이 섞일 수 있어요.']],
+  bfut: ['뱃지', '펀딩 경고', ['바이낸스 선물 펀딩비의 최근 3일 평균이 하루 -0.2%보다 낮을 때 떠요. 숏(하락 쪽)에 아주 많이 몰렸다는 뜻이에요.', '2025년 3월~2026년 11월 기록에서 이런 코인은 14일 뒤 평균 7~9% 내렸고, 같은 날 다른 코인보다 3~5%p 나빴어요. ‘숏이 몰렸으니 오르겠지’ 하고 사는 건 불리했어요.', '짧게 크게 튀는 경우도 있어서 숏 신호로도 쓰지 마세요. 1시간에 한 번 확인해요.'], /^펀딩 경고/],
+  fut: ['시세', '선물 상황', ['바이낸스 선물에서 최근 3일 동안의 펀딩비 평균과 미결제약정(아직 정리하지 않은 선물 계약의 양) 변화예요.', '미결제약정이 3일에 20% 넘게 늘어난 코인은 2주 뒤 성적이 평균보다 2~3%p 나빴어요. 다만 그 대부분은 펀딩비가 크게 마이너스인 코인이었어요.']],
   bstill: ['과매도·추세 폴더', '아직 과매도', ['상승 다이버전스가 나왔는데도 지금 일봉 RSI가 35 이하인 코인이에요. 반등하지 못하고 다시 밀리는 중일 수 있어 조심하라는 표시예요.', '지난 2년 기록에서 이런 코인이 14일 뒤 오른 경우는 27%로, 전체 코인(34%)보다 낫지 않았어요. 다만 기록이 190번뿐이라 참고만 하세요.'], /^아직 과매도/],
   brsid: ['과매도·추세 폴더', '일봉 RSI', ['하루짜리 봉으로 계산한 RSI예요. 어제 마감 값과 비교해 오르는 중인지 내려가는 중인지도 보여요. 과매도 관찰 폴더는 35 이하를 모아요.'], /^일봉 RSI/],
   bbot: ['과매도·추세 폴더', '바닥권 ○일째', ['일봉 RSI가 35 이하로 내려온 지 며칠째인지예요. 가격이 바닥이라는 뜻은 아니에요.'], /^바닥권/],
@@ -5868,7 +5945,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 83';
+$('ver').textContent = '버전 84';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
