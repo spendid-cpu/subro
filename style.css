@@ -752,3 +752,4 @@ body.pc .stats div{flex:none}
 @media (max-width:1240px){body.pc .pckeys{display:none}body.pc .pcfold{margin-left:auto}}
 @media (max-width:1279px){body.pc #wl .q{display:none}}
 .askbody button{white-space:nowrap}
+body.pc .wl.sorting,body.pc .wl.sorting *{cursor:grabbing!important}

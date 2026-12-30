@@ -545,15 +545,19 @@ $('folders').addEventListener('click', async e => {
   const start = (el, x, y) => {
     clearTimeout(TD.timer);
     Object.assign(TD, { el, x, y, over: null, x0: x, y0: y, mode: 'press', moved: false, suppress: false });
-    TD.timer = setTimeout(() => {
-      if (TD.mode !== 'press' || !el.isConnected) return;
-      TD.mode = 'drag'; TD.smax = box.scrollWidth - box.clientWidth;
-      navigator.vibrate?.(20);
-      el.classList.add('tabdrag'); box.classList.add('sorting');
-      place(); requestAnimationFrame(roll);
-    }, 420);
+    TD.timer = setTimeout(grab, 420);
   };
-  const move = (x, y, ev) => {
+  const grab = () => {
+    clearTimeout(TD.timer);
+    if (TD.mode !== 'press' || !TD.el.isConnected) return;
+    TD.mode = 'drag'; TD.smax = box.scrollWidth - box.clientWidth;
+    navigator.vibrate?.(20);
+    TD.el.classList.add('tabdrag'); box.classList.add('sorting');
+    place(); requestAnimationFrame(roll);
+  };
+  const move = (x, y, ev, mouse) => {
+    // 마우스로는 누른 채 끌면 바로 옮기기
+    if (mouse && TD.mode === 'press' && Math.hypot(x - TD.x0, y - TD.y0) > 8) grab();
     if (TD.mode === 'press' && (Math.abs(x - TD.x0) > 8 || Math.abs(y - TD.y0) > 8)) { clearTimeout(TD.timer); TD.mode = null; }
     if (TD.mode !== 'drag') return;
     if (ev.cancelable) ev.preventDefault();
@@ -592,7 +596,7 @@ $('folders').addEventListener('click', async e => {
     const b = e.target.closest('button[data-fi]');
     if (!b) return;
     start(b, e.clientX, e.clientY);
-    const mv = ev => move(ev.clientX, ev.clientY, ev);
+    const mv = ev => move(ev.clientX, ev.clientY, ev, true);
     const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); end(false); };
     window.addEventListener('pointermove', mv);
     window.addEventListener('pointerup', up);
@@ -807,10 +811,10 @@ function closeSwipe() {
   openLi = null;
 }
 
-function gStart(li, x, y) {
+function gStart(li, x, y, mouse) {
   if (folder().paper) return; // 가상매매 폴더는 순서 바꾸기·삭제 없음
   if (openLi && openLi !== li) closeSwipe();
-  G.li = li; G.mode = 'press'; G.sx = x; G.sy = y; G.suppress = false;
+  G.li = li; G.mouse = !!mouse; G.mode = 'press'; G.sx = x; G.sy = y; G.suppress = false;
   G.base = li === openLi ? -SWIPE_W : 0;
   clearTimeout(G.timer);
   // 화면이 바쁠 때 밀린 움직임을 먼저 처리한 뒤 길게 누르기로 판정
@@ -821,13 +825,18 @@ function gMove(x, y, ev) {
   const dx = x - G.sx, dy = y - G.sy;
   if (G.mode === 'press' && (Math.abs(dx) > SLOP || Math.abs(dy) > SLOP)) {
     clearTimeout(G.timer);
-    G.mode = !state.editing && Math.abs(dx) > Math.abs(dy) ? 'swipe' : 'scroll';
+    // 마우스는 휠로 스크롤하므로, 누른 채 위아래로 끌면 기다리지 않고 바로 옮기기
+    if (G.mouse && Math.abs(dy) >= Math.abs(dx)) beginDrag();
+    else G.mode = !state.editing && Math.abs(dx) > Math.abs(dy) ? 'swipe' : 'scroll';
   }
+  // 비스듬히 끌기 시작해 옆으로 밀기로 잡혔어도, 위아래로 더 움직이면 옮기기로 바꿈
+  if (G.mouse && G.mode === 'swipe' && Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) { setX(G.li, 0, false); G.mode = 'press'; beginDrag(); }
   if (G.mode === 'swipe') {
     if (ev.cancelable) ev.preventDefault();
     setX(G.li, Math.max(-SWIPE_W - 24, Math.min(0, G.base + dx)), false);
   } else if (G.mode === 'drag') {
     if (ev.cancelable) ev.preventDefault();
+    G.y = y;
     dragMove(y);
   }
 }
@@ -858,7 +867,10 @@ function beginDrag() {
   navigator.vibrate?.(20);
   G.li.classList.add('dragging');
   $('wl').classList.add('sorting');
-  G.dy0 = G.sy;
+  G.dy0 = G.sy; G.y = null;
+  // 끝에 대고 가만히 있어도 계속 스크롤되게
+  clearInterval(G.edge);
+  G.edge = setInterval(() => { if (G.mode !== 'drag') clearInterval(G.edge); else if (G.y != null) dragMove(G.y); }, 30);
   const sc = $('mcMore').hidden ? $('wl') : $('vWatch');
   G.smax = sc.scrollHeight - sc.clientHeight;   // 끄는 줄이 길이를 늘리기 전의 끝
 }
@@ -871,15 +883,17 @@ function dragMove(y) {
   else if (y > r.bottom - 40) sc.scrollTop = Math.max(was, Math.min(was + 8, G.smax));
   G.dy0 -= sc.scrollTop - was;   // 스크롤된 만큼 보정해 손가락 밑에 그대로 있게
   li.style.transform = `translateY(${y - G.dy0}px)`;
-  const mid = li.getBoundingClientRect().top + li.offsetHeight / 2;
-  const prev = li.previousElementSibling, next = li.nextElementSibling;
-  if (next && mid > next.getBoundingClientRect().top + next.offsetHeight / 2) {
-    list.insertBefore(next, li);
-    G.dy0 += next.offsetHeight;
-    li.style.transform = `translateY(${y - G.dy0}px)`;
-  } else if (prev && mid < prev.getBoundingClientRect().top + prev.offsetHeight / 2) {
-    list.insertBefore(li, prev);
-    G.dy0 -= prev.offsetHeight;
+  // 빨리 끌면 한 번에 여러 줄을 지나가므로 맞는 자리까지 반복
+  for (let k = list.children.length; k > 0; k--) {
+    const mid = li.getBoundingClientRect().top + li.offsetHeight / 2;
+    const prev = li.previousElementSibling, next = li.nextElementSibling;
+    if (next && mid > next.getBoundingClientRect().top + next.offsetHeight / 2) {
+      G.dy0 += next.offsetHeight;
+      list.insertBefore(next, li);
+    } else if (prev && mid < prev.getBoundingClientRect().top + prev.offsetHeight / 2) {
+      G.dy0 -= prev.offsetHeight;
+      list.insertBefore(li, prev);
+    } else break;
     li.style.transform = `translateY(${y - G.dy0}px)`;
   }
 }
@@ -917,7 +931,7 @@ function dragEnd() {
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
     const li = e.target.closest('li[data-code]');
     if (!li || e.target.closest('.ctl, .swdel')) return;
-    gStart(li, e.clientX, e.clientY);
+    gStart(li, e.clientX, e.clientY, true);
     const mv = ev => gMove(ev.clientX, ev.clientY, ev);
     const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); gEnd(false); };
     window.addEventListener('pointermove', mv);
@@ -2780,6 +2794,7 @@ async function loadMacro() {
   mcBusy = true; mcTry = Date.now();
   const tf = TF.find(t => t.id === '1d');
   const save = (src, rows) => {
+    if (rows.length < 22) return; // 빈 값을 하루 동안 저장해 두지 않게
     mc = { src, at: Date.now(), day: mcToday(), rows: rows.map(r => [r.t, r.high, r.close]) };
     store.set('macro', JSON.stringify(mc));
   };
@@ -2854,7 +2869,7 @@ function macroCalc() {
   return { price, a: line(20), b: line(50), c: line(200), rsi: rs[rs.length - 1], rsiPrev: rs[rs.length - 2], hi, dd: price / hi - 1, kimp: kimpOf('KRW-BTC'), fund: p && Number.isFinite(p.fund) ? p.fund : null, total: done.length };
 }
 function renderMacro() {
-  const el = $('macro'), on = rowOpt('macro') && !!mc;
+  const el = $('macro'), on = rowOpt('macro') && !!mc && mc.rows.length > 21; // 봉이 모자라면 MA20을 못 구함
   el.hidden = !on;
   if (!on) return;
   const d = macroCalc(), a = d.a, side = x => (x.up ? '위' : '아래');
@@ -4446,6 +4461,8 @@ function drawRender() {
 // My Cloud SR 구름: 빠른선과 느린선 사이를 칠함(차트 라이브러리엔 두 선 사이 칠하기가 없어 여기서 그림)
 function cloudOn() { return isOn('csr') && csrOpt('fill') && state.lastInd && state.lastInd.csr; }
 function dcvDirty() { dcv.dataset.dirty = 1; }
+// 창 크기나 목록 너비가 바뀌면 작도 캔버스도 차트 크기에 다시 맞춤(그린 게 없어도)
+new ResizeObserver(dcvDirty).observe($('chart'));
 function drawCloud() {
   if (!cloudOn()) return;
   const { eFast, eSlow } = state.lastInd.csr, cs = state.candles, ts = chart.timeScale(), r = ts.getVisibleLogicalRange();
@@ -5266,7 +5283,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 71';
+$('ver').textContent = '버전 72';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
