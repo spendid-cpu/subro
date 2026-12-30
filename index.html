@@ -13,6 +13,37 @@
 </head>
 <body>
 
+<!-- 오프닝 로고: 앱을 켤 때 한 번. 끝나는 것까지 CSS로만 움직여서 앱이 늦게 떠도 화면을 막지 않음 -->
+<div id="intro" aria-hidden="true">
+  <i class="in-half top"></i><i class="in-half bot"></i>
+  <div class="in-floor"><i></i></div>
+  <i class="in-seam"></i>
+  <div class="in-box">
+    <svg viewBox="0 0 100 100">
+      <defs><linearGradient id="inG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22e6ff"/><stop offset=".55" stop-color="#7c6bff"/><stop offset="1" stop-color="#ff3dcb"/></linearGradient></defs>
+      <polygon class="in-fill" fill="url(#inG)" points="50,10 86,30 86,70 50,90 14,70 14,30"/>
+      <path class="in-hex glow" pathLength="100" d="M50 10L86 30L86 70L50 90L14 70L14 30Z"/>
+      <path class="in-hex" pathLength="100" d="M50 10L86 30L86 70L50 90L14 70L14 30Z"/>
+      <path class="in-s glow" pathLength="100" d="M66 34L42 34L32 44L42 50L58 50L68 56L58 66L34 66"/>
+      <path class="in-s" pathLength="100" d="M66 34L42 34L32 44L42 50L58 50L68 56L58 66L34 66"/>
+    </svg>
+    <p class="in-name" data-t="SUBRO">SUBRO</p>
+    <div class="in-load"><i></i></div>
+  </div>
+</div>
+<script>
+(function () {
+  var el = document.getElementById('intro'), seen = false;
+  try { seen = sessionStorage.getItem('intro') === '1'; sessionStorage.setItem('intro', '1'); } catch (e) {}
+  // 새로고침이거나 알림을 눌러 들어왔으면 바로 화면으로
+  if (seen || /[?&]open=/.test(location.search)) { el.remove(); return; }
+  el.addEventListener('pointerdown', function () { el.classList.add('skip'); setTimeout(function () { el.remove(); }, 200); });
+  el.addEventListener('animationend', function (e) { if (e.target === el) el.remove(); });
+  // 움직임을 끈 기기에서는 끝났다는 신호가 안 오므로 시간으로도 치움
+  setTimeout(function () { el.remove(); }, window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 1100 : 3200);
+})();
+</script>
+
 <!-- 관심종목 -->
 <section id="vWatch" class="view" aria-label="관심종목">
   <header class="bar">

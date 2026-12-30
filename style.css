@@ -809,3 +809,38 @@ body.pc .mcg{grid-template-columns:repeat(3,minmax(0,1fr))}
 #supBody .nwlk{margin-top:4px}
 .unl li{padding:8px 0}.unl li small{grid-column:1/-1;color:var(--mut);font-size:12px}.unl li small a{display:inline-block;padding:4px 0;color:inherit}
 #supBody .unl{padding:0;margin:0 0 8px}#supBody .unl li{padding:8px 0;margin:0;grid-template-columns:auto 1fr auto auto}
+
+/* 오프닝 로고(테크 네온) */
+#intro{position:fixed;inset:0;z-index:99999;display:grid;place-items:center;overflow:hidden;animation:inGone .01s linear 2.35s forwards}
+#intro i{position:absolute;display:block}
+.in-half{left:0;right:0;height:50.2%;background:#06070d;animation:.6s cubic-bezier(.76,0,.24,1) 1.7s forwards}
+.in-half.top{top:0;animation-name:inUp}.in-half.bot{bottom:0;animation-name:inDown}
+.in-floor{position:absolute;left:0;right:0;bottom:0;height:42%;overflow:hidden;perspective:220px;perspective-origin:50% -30px;-webkit-mask:linear-gradient(transparent,#000 70%);mask:linear-gradient(transparent,#000 70%);animation:inFade .5s ease both,inOut .25s ease 1.55s forwards}
+.in-floor i{left:-60%;right:-60%;top:0;bottom:-44px;transform-origin:50% 0;transform:rotateX(62deg);background:linear-gradient(rgba(34,230,255,.5) 1px,transparent 1px) 0 0/44px 44px,linear-gradient(90deg,rgba(255,61,203,.38) 1px,transparent 1px) 50% 0/44px 44px;animation:inGrid .8s linear infinite}
+.in-seam{left:0;right:0;top:50%;height:2px;margin-top:-1px;background:linear-gradient(90deg,transparent,#22e6ff 20%,#fff 50%,#ff3dcb 80%,transparent);box-shadow:0 0 18px 2px rgba(124,107,255,.9);transform:scaleX(0);animation:inSeam .75s cubic-bezier(.22,1,.36,1) 1.5s both}
+.in-box{position:relative;display:flex;flex-direction:column;align-items:center;animation:inOut .28s ease 1.55s forwards}
+.in-box svg{width:112px;height:112px;overflow:visible}
+.in-hex,.in-s{fill:none;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:100 200;stroke-dashoffset:100}
+.in-hex{stroke:url(#inG);animation:inDraw .85s cubic-bezier(.65,0,.35,1) .05s forwards}
+.in-s{stroke:#f4fbff;animation:inDraw .8s cubic-bezier(.65,0,.35,1) .3s forwards}
+.in-hex.glow,.in-s.glow{stroke-width:9;opacity:.4;filter:blur(4px)}.in-s.glow{stroke:#22e6ff}
+.in-fill{opacity:0;animation:inFill .5s ease .85s forwards}
+.in-name{position:relative;margin:16px 0 0;font:800 clamp(34px,10vw,54px)/1 Inter,Pretendard,system-ui,sans-serif;letter-spacing:.2em;text-indent:.2em;color:#f4fbff;text-shadow:0 0 8px rgba(34,230,255,.75),0 0 26px rgba(124,107,255,.8);animation:inName .6s cubic-bezier(.22,1,.36,1) .5s both}
+.in-name::before,.in-name::after{content:attr(data-t);position:absolute;inset:0;text-shadow:none;opacity:0;animation:inSplit .36s steps(3) .95s}
+.in-name::before{color:#22e6ff;--x:-5px;clip-path:inset(0 0 52% 0)}.in-name::after{color:#ff3dcb;--x:5px;clip-path:inset(50% 0 0 0)}
+.in-load{position:relative;width:150px;height:2px;margin-top:20px;background:rgba(255,255,255,.12);overflow:hidden;animation:inFade .3s ease .55s both}
+#intro .in-load i{inset:0;background:linear-gradient(90deg,#22e6ff,#ff3dcb);transform-origin:0 50%;animation:inLoad .9s cubic-bezier(.65,0,.35,1) .6s both}
+#intro.skip{animation:inOut .16s ease forwards}
+@keyframes inGone{to{opacity:0;visibility:hidden}}
+@keyframes inUp{to{transform:translateY(-101%)}}
+@keyframes inDown{to{transform:translateY(101%)}}
+@keyframes inFade{from{opacity:0}}
+@keyframes inOut{to{opacity:0;visibility:hidden}}
+@keyframes inGrid{from{background-position:0 0,50% 0}to{background-position:0 44px,50% 0}}
+@keyframes inSeam{0%{transform:scaleX(0);opacity:1}45%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}
+@keyframes inDraw{to{stroke-dashoffset:0}}
+@keyframes inFill{to{opacity:.2}}
+@keyframes inName{from{opacity:0;transform:translateY(16px) scale(1.08)}}
+@keyframes inSplit{0%,100%{opacity:0;transform:none}30%{opacity:.9;transform:translateX(var(--x))}70%{opacity:.7;transform:translateX(calc(var(--x)*-.6))}}
+@keyframes inLoad{from{transform:scaleX(0)}}
+@media (prefers-reduced-motion:reduce){#intro{animation:inOut .3s ease .9s forwards}#intro *,#intro *::before,#intro *::after{animation:none!important}.in-hex,.in-s{stroke-dashoffset:0}.in-seam,.in-floor{display:none}.in-fill{opacity:.2}}
