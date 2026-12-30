@@ -3,6 +3,7 @@
 // 시세 조회용 공개 API 세 가지만 통과시키고, 허용한 사이트에서 온 요청만 받음.
 
 export { AlertHub } from './alerts.js'; // 앱을 꺼도 오는 가격 알림
+export { Forward } from './forward.js'; // 관찰 기록(매일 자동)
 import { news } from './news.js'; // 코인별 공지·뉴스 제목
 
 const UPSTREAM = 'https://api.upbit.com';
@@ -62,6 +63,17 @@ export default {
     const url = new URL(req.url);
     if (url.pathname === '/' || url.pathname === '') return reply('{"ok":true,"name":"subro-proxy"}');
     if (!allowed) return reply('{"error":"origin not allowed"}', 403);
+    if (url.pathname === '/v1/forward') {
+      const h = memo.get('forward');
+      if (h && h.until > Date.now()) return reply(h.body, 200, { 'X-Subro-Cache': 'HIT' });
+      if (!env.FORWARD) return reply('{"error":"not ready"}', 404);
+      try {
+        const r = await env.FORWARD.get(env.FORWARD.idFromName('main'), { locationHint: 'apac' }).fetch('https://do/'), body = await r.text();
+        if (!r.ok) throw new Error('bad');
+        memo.set('forward', { until: Date.now() + 60000, status: 200, body });
+        return reply(body, 200, { 'Cache-Control': 'public, max-age=60' });
+      } catch { return reply('{"error":"unavailable"}', 503); }
+    }
     if (url.pathname === '/v1/news') {
       const c = url.searchParams.get('c') || '', n = (url.searchParams.get('n') || '').trim();
       if (!/^[A-Z0-9]{1,15}$/.test(c) || n.length > 30 || !/^[가-힣A-Za-z0-9 .()\/-]*$/.test(n)) return reply('{"error":"bad coin"}', 400);

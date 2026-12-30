@@ -11,3 +11,12 @@ class_name = "AlertHub"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["AlertHub"]
+
+# 관찰 기록: 매일 일봉이 마감된 뒤 조건에 맞는 코인을 자동으로 적고 3일 뒤 결과를 남김
+[[durable_objects.bindings]]
+name = "FORWARD"
+class_name = "Forward"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Forward"]
