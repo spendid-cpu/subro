@@ -552,9 +552,9 @@ html,body{touch-action:pan-x pan-y}
 .pkfilter small{flex:none;color:var(--mut);font-size:11px}
 .bd.cap{background:rgba(255,255,255,.08);color:#c3cad5}
 .warnnote{border:1px solid rgba(255,138,61,.5);color:#ffa869}
-#lowNote:not(.open),#trdNote:not(.open),#pickNote:not(.open){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;padding-bottom:0;border-bottom:7px solid var(--panel)}
-#lowNote[hidden],#trdNote[hidden],#pickNote[hidden]{display:none!important}
-#lowNote,#trdNote,#pickNote{cursor:pointer}
+#lowNote:not(.open),#trdNote:not(.open),#dvgNote:not(.open),#pickNote:not(.open){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;padding-bottom:0;border-bottom:7px solid var(--panel)}
+#lowNote[hidden],#trdNote[hidden],#dvgNote[hidden],#pickNote[hidden]{display:none!important}
+#lowNote,#trdNote,#dvgNote,#pickNote{cursor:pointer}
 .folders .addf{border-style:dashed;color:var(--mut);padding:6px 12px}
 .askx{margin-right:auto;color:#ff8088}
 .favlist button.favnew{display:block;text-align:center;border-style:dashed;color:var(--acc);font-weight:600;font-size:14px}

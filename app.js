@@ -146,7 +146,7 @@ const state = {
   seq: 0,               // 종목·간격을 바꿀 때마다 늘려 늦게 온 응답을 버림
 };
 // 105번은 '가상매매' 폴더: 가상 포지션·주문이 있는 종목이 자동으로 모임(직접 편집 안 됨)
-const AUTO_FI = 100, SUB_FI = 104, PAPER_FI = 105, PICK_FI = 106, LOW_FI = 107, TRD_FI = 108; // 100부터는 자동 폴더(내 폴더는 0~19)
+const AUTO_FI = 100, SUB_FI = 104, PAPER_FI = 105, PICK_FI = 106, LOW_FI = 107, TRD_FI = 108, DVG_FI = 109; // 100부터는 자동 폴더(내 폴더는 0~19)
 const TD = { mode: null, el: null, timer: null, x: 0, x0: 0, y0: 0, smax: 0, moved: false, dragged: false, suppress: false, dirty: false }; // 폴더 탭 끌기 상태
 // 모두가 같이 보는 'SUBRO' 폴더. key가 있으면 운영자 기기. sent: 서버와 같은 것으로 확인된 목록
 const SHR = { name: 'SUBRO', items: [], v: 0, sent: '', key: store.get('shrKey', ''), ready: null };
@@ -154,10 +154,10 @@ try { const o = JSON.parse(store.get('shared', '{}')) || {}; SHR.items = cleanLi
 const pickOn = () => store.get('pickOn', '0') === '1';
 {
   const f = +store.get('folder', '0') || 0;
-  state.fi = f === PICK_FI && !pickOn() ? LOW_FI : [SUB_FI, PAPER_FI, PICK_FI, LOW_FI, TRD_FI].includes(f) || state.folders[f] ? f : 0;
+  state.fi = f === PICK_FI && !pickOn() ? LOW_FI : [SUB_FI, PAPER_FI, PICK_FI, LOW_FI, TRD_FI, DVG_FI].includes(f) || state.folders[f] ? f : 0;
 }
 // 106번은 '주목' 폴더: 조건에 맞는 코인이 자동으로 모임
-const folder = () => (state.fi === SUB_FI ? (SHR.key ? SHR : { name: 'SUBRO', items: SHR.items, paper: true, look: true }) : state.fi === TRD_FI ? { name: '추세돌파', items: pkPass(TRD), paper: true, pick: true } : state.fi === LOW_FI ? { name: '과매도 관찰', items: pkPass(LOW), paper: true, pick: true } : state.fi === PICK_FI ? { name: '주목', items: pkPass(PK), paper: true, pick: true } : state.fi === PAPER_FI ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
+const folder = () => (state.fi === SUB_FI ? (SHR.key ? SHR : { name: 'SUBRO', items: SHR.items, paper: true, look: true }) : state.fi === DVG_FI ? { name: '상승 다이버전스', items: pkPass(DVF), paper: true, pick: true } : state.fi === TRD_FI ? { name: '추세돌파', items: pkPass(TRD), paper: true, pick: true } : state.fi === LOW_FI ? { name: '과매도 관찰', items: pkPass(LOW), paper: true, pick: true } : state.fi === PICK_FI ? { name: '주목', items: pkPass(PK), paper: true, pick: true } : state.fi === PAPER_FI ? { name: '가상매매', items: paperCodes(), paper: true } : state.folders[state.fi]);
 const favs = () => folder().items;
 // 별을 누르면 담길 폴더. 자동 폴더(주목·가상매매)를 보고 있으면 첫 번째 폴더
 // 자동 폴더에서 별을 누르면 마지막으로 담았던 내 폴더로
@@ -175,7 +175,7 @@ if (new Set(state.folders.map(f => f.id || '')).size < state.folders.length || !
 // 탭 순서: 끌어서 바꾼 순서(tabOrder)를 따르고, 거기 없는 탭(새 폴더 등)은 원래 앞 탭의 바로 뒤에
 const tabKey = fi => (fi >= AUTO_FI ? 'a' + fi : state.folders[fi].id);
 function tabList() {
-  const base = [SUB_FI, LOW_FI, TRD_FI, PICK_FI, ...state.folders.map((f, i) => i), PAPER_FI], keys = base.map(tabKey);
+  const base = [SUB_FI, LOW_FI, TRD_FI, DVG_FI, PICK_FI, ...state.folders.map((f, i) => i), PAPER_FI], keys = base.map(tabKey);
   let o = [];
   try { o = JSON.parse(store.get('tabOrder', '[]')); } catch {}
   o = [...new Set(Array.isArray(o) ? o : [])].filter(k => keys.includes(k));
@@ -435,6 +435,7 @@ $('back').addEventListener('click', () => { location.hash = 'watch'; });
 const AUTO_TAB = {
   [SUB_FI]: ['SUBRO', '#ffc93c', () => SHR.items.length],
   [LOW_FI]: ['과매도 관찰', '#7fb2ff', () => pkPass(LOW).length], [TRD_FI]: ['추세돌파', '#5fe0ba', () => pkPass(TRD).length],
+  [DVG_FI]: ['상승 다이버전스', '#b8f34a', () => pkPass(DVF).length],
   [PICK_FI]: ['주목', '#7cfc00', () => pkPass(PK).length], [PAPER_FI]: ['가상매매', '#b388ff', () => paperCodes().length],
 };
 function renderFolders() {
@@ -677,10 +678,11 @@ function renderWatch() {
   $('emptyName').textContent = folder().name;
   $('empty').classList.toggle('paper', !!folder().paper);
   $('empty').classList.toggle('pklist', !!(folder().pick || folder().look));
-  $('pickEmpty').textContent = folder().look ? '아직 등록된 코인이 없어요.' : (state.fi === TRD_FI ? TRD && TRD.note : state.fi === LOW_FI ? LOW && LOW.note : PK && PK.note) || (folder().pick ? pkNone() : '');
+  $('pickEmpty').textContent = folder().look ? '아직 등록된 코인이 없어요.' : (state.fi === DVG_FI ? DVF && DVF.note : state.fi === TRD_FI ? TRD && TRD.note : state.fi === LOW_FI ? LOW && LOW.note : PK && PK.note) || (folder().pick ? pkNone() : '');
   $('pickNote').hidden = state.fi !== PICK_FI || n === 0;
   $('lowNote').hidden = state.fi !== LOW_FI || n === 0;
   $('trdNote').hidden = state.fi !== TRD_FI || n === 0;
+  $('dvgNote').hidden = state.fi !== DVG_FI || n === 0;
   pkFilters();
   shrNote();
   $('favAll').hidden = !(folder().pick || folder().look) || n === 0;
@@ -3068,7 +3070,7 @@ async function loadSupply() {
     await loadMarkets('upbit');
     const ms = {};
     for (const m of Object.values(state.markets)) if (m.ex === 'upbit' && m.code.startsWith('KRW-')) ms[m.base] = m.code;
-    const now = Date.now(), first = [state.market, ...(folder().pick ? pkRaw().items : favs()), ...LOW.items, ...TRD.items, ...allFavs()].map(supBase);
+    const now = Date.now(), first = [state.market, ...(folder().pick ? pkRaw().items : favs()), ...LOW.items, ...TRD.items, ...DVF.items, ...allFavs()].map(supBase);
     const need = [...new Set([...first, ...Object.keys(ms)])].filter(b => ms[b] && now - (SUP.t[b] || 0) > 86400e3).slice(0, 50);
     if (!need.length) { SUP.next = now + 600000; SUP.busy = false; return; }
     const tk = await upbitSnapshot([...need.map(b => ms[b]), ...(need.includes('USDT') ? [] : ['KRW-USDT'])]);
@@ -3166,6 +3168,9 @@ setInterval(() => { if (document.visibilityState === 'visible') loadSupply(); },
 // ---------- '주목' 폴더: 업비트에서 지금 눈에 띄게 움직이는 코인을 조건으로 자동으로 모음 ----------
 // 추천이 아님: 2026년 1~12월 업비트 일봉으로 재 보니 이 조건에 맞은 코인은 7일 뒤 성적이 같은 날 평균보다 나빴음
 var TRD = { items: [], why: {}, line: {}, note: '' }; // '추세돌파' 폴더
+var DVF = { items: [], why: {}, note: '' }; // '상승 다이버전스' 폴더
+// 거래가 말라 있다가 갑자기 오르는 코인도 미리 보이게 이 폴더만 24시간 거래대금 1억 원부터. 확정된 지 14일까지
+const DVF_MIN = 1e8, DVF_DAYS = 14;
 // 자동 폴더 거르기: caps 고른 시총 구간 번호들(비면 전체), fl 유통 80% 이상만, cau 업비트 주의 종목 빼기
 var PF = { caps: [], fl: 0, cau: 0, dmp: 0 }; // dmp: 과매도 관찰에서 거래 터진 급락이 있었던 코인만
 try {
@@ -3182,14 +3187,14 @@ const PK_MIN = 3e9, PK_SCAN = 40, PK_MAX = 10;
 const LOW_MIN = 1e9, LOW_RSI = 35, LOW_MAX = 20; // 24시간 거래대금 10억 원 이상, 일봉 RSI 35 이하
 const LOW_RSI2 = 40; // 거래가 붙고 가격이 버티는 코인은 40까지
 const PK_STABLE = /^KRW-(USDT|USDC|USDS|USD1|USDE|DAI|PYUSD|TUSD|FDUSD|RLUSD)$/;
-let pkDay = {}; // code → { d: 날짜, c: 마감된 종가 119개, x: [[고가, 거래대금], …] 최근 25개, h: 고가 119개 }. 하루에 한 번만 받음
-try { pkDay = JSON.parse(store.get('pkDay4', '{}')) || {}; } catch { pkDay = {}; }
-store.del('pkDay'); store.del('pkDay2'); store.del('pkDay3');
+let pkDay = {}; // code → { d: 날짜, c: 마감된 종가 119개, dv: 최근 일봉 상승 다이버전스, x: [[고가, 거래대금], …] 최근 25개, h: 고가 119개 }. 하루에 한 번만 받음
+try { pkDay = JSON.parse(store.get('pkDay5', '{}')) || {}; } catch { pkDay = {}; }
+store.del('pkDay'); store.del('pkDay2'); store.del('pkDay3'); store.del('pkDay4');
 const capOf = code => { const s = SUP && supOf(code), t = state.tickers[code]; return s && t && t.price > 0 ? s[0] * t.price : null; };
-const pkRaw = () => (state.fi === TRD_FI ? TRD : state.fi === LOW_FI ? LOW : PK);
+const pkRaw = () => (state.fi === DVG_FI ? DVF : state.fi === TRD_FI ? TRD : state.fi === LOW_FI ? LOW : PK);
 function pkPass(o) {
   if (!o) return [];
-  return o.items.filter(c => pkFit(c) && !(PF.dmp && o === LOW && !LOW.dump[c])).slice(0, LOW_MAX);
+  return o.items.filter(c => pkFit(c) && !(PF.dmp && o === LOW && !LOW.dump[c])).slice(0, o === DVF ? 60 : LOW_MAX);
 }
 function pkFit(c) {
     if (PF.caps.length) { const m = capOf(c); if (m == null || !PF.caps.some(i => m > PF_CAPS[i][0] && m <= PF_CAPS[i][1])) return false; } // 시총을 모르는 코인은 뺌
@@ -3352,21 +3357,42 @@ function drawTrd() {
   // 이름은 선 앞쪽 1/3 지점에(끝에 두면 돌파한 봉을 가림)
   trdM.setMarkers(pts.length ? [{ time: pts[Math.floor(pts.length / 3)].time, position: 'aboveBar', shape: 'circle', size: 0, color: '#5fe0ba', text: '하락 추세선' }] : []);
 }
+// 마감된 일봉에서 가장 최근의 상승 다이버전스(차트에 그리는 선과 같은 계산, 기본 설정). 그 뒤 두 번째 저점 아래에서 마감한 적이 있으면 뺌
+function dvgDay(a, d) {
+  if (a.length < 40) return null;
+  const cs = a.map(x => ({ time: Date.parse(x.candle_date_time_utc + 'Z'), high: x.high_price, low: x.low_price, close: x.trade_price })), w = 5;
+  const q = rsiDivs([...cs, cs[cs.length - 1]], rsi(cs.map(x => x.close), 14), w, 60).filter(x => x.s > 0).pop();
+  if (!q) return null;
+  const e = cs[q.b + w].time + 86400e3; // 확정된 시각(다섯 번째 봉이 마감된 때)
+  return (d - e) / 86400e3 > DVF_DAYS || cs.slice(q.b).some(x => x.close < q.p[1]) ? null : { t: q.t, p: q.p, r: q.r.map(v => +v.toFixed(1)), e };
+}
+function dvfWhy(b, p, v) {
+  const q = b.dv;
+  if (!q || p < q.p[1]) return null;
+  const d = Math.round((utcDay() - q.e) / 86400e3), md = t => { const x = new Date(t); return `${x.getUTCMonth() + 1}/${x.getUTCDate()}`; };
+  const x = b.x.slice(-20), base = x.length ? x.reduce((s, y) => s + y[1], 0) / x.length : 0, k = base ? v / base : 0, up = p / q.p[1] - 1;
+  const out = [[`다이버전스 ${d > 1 ? d + '일 전' : d ? '어제' : '오늘'} 확정`, 'hold'], [`두 번째 저점보다 +${(up * 100).toFixed(0)}%`, up >= 0.2 ? 'short' : 'low']];
+  if (k >= 2) out.push([`오늘 거래 ${k >= 10 ? Math.round(k) : k.toFixed(1)}배`, 'vol']);
+  out.push([`RSI ${q.r[0].toFixed(1)} → ${q.r[1].toFixed(1)}`, 'fsup'], [`${md(q.t[0])}·${md(q.t[1])} 저점 연결`, 'fsup']);
+  if (v < LOW_MIN) out.push(['거래 적음', 'fsup']);
+  return { d, k, lo: q.p[1], e: q.e, tags: out };
+}
 async function pkBars(code) {
   const d = utcDay(), hit = pkDay[code];
   if (hit && hit.d === d) return hit;
-  const rows = await viaProxy(`/candles/days?market=${encodeURIComponent(code)}&count=120`);
-  const r = rows.filter(x => Date.parse(x.candle_date_time_utc + 'Z') < d).reverse();
-  pkDay[code] = { d, c: r.map(x => x.trade_price), x: r.slice(-25).map(x => [x.high_price, Math.round(x.candle_acc_trade_price)]), h: r.map(x => x.high_price) };
+  const rows = await viaProxy(`/candles/days?market=${encodeURIComponent(code)}&count=200`);
+  const a = rows.filter(x => Date.parse(x.candle_date_time_utc + 'Z') < d).reverse(), r = a.slice(-119);
+  pkDay[code] = { d, c: r.map(x => x.trade_price), x: r.slice(-25).map(x => [x.high_price, Math.round(x.candle_acc_trade_price)]), h: r.map(x => x.high_price), dv: dvgDay(a, d) };
   await sleep(110);
   return pkDay[code];
 }
 async function loadPicks(force) {
   if (PK.busy || !navigator.onLine || document.visibilityState !== 'visible') return;
-  if (Date.now() - PK.at < (force ? 60000 : 300000)) return;
+  if (Date.now() - PK.at < (force ? 60000 : 300000) && !(state.fi === DVG_FI && !DVF.wide)) return;
   // 중계 서버가 없으면 업비트의 10초 한도 때문에 수십 종목을 볼 수 없음
-  if (!proxyBase || proxyDown) { PK.note = LOW.note = TRD.note = '중계 서버에 연결되지 않아 지금은 찾을 수 없어요.'; pkRender(); return; }
+  if (!proxyBase || proxyDown) { PK.note = LOW.note = TRD.note = DVF.note = '중계 서버에 연결되지 않아 지금은 찾을 수 없어요.'; pkRender(); return; }
   PK.busy = true;
+  if (!DVF.items.length) DVF.note = '일봉 상승 다이버전스가 있는 코인을 찾는 중이에요… (하루 첫 번째는 1~2분쯤 걸려요)';
   if (!PK.at) { PK.note = '눈에 띄는 코인을 찾는 중이에요…'; LOW.note = '일봉 RSI가 바닥권인 코인을 찾는 중이에요… (하루 첫 번째는 30초쯤 걸려요)'; TRD.note = '하락 추세선을 넘은 코인을 찾는 중이에요… (하루 첫 번째는 30초쯤 걸려요)'; pkRender(); }
   try {
     await loadMarkets('upbit');
@@ -3379,12 +3405,14 @@ async function loadPicks(force) {
     if (by['KRW-BTC']) { const b = (await pkBars('KRW-BTC')).c; btc = [...b, by['KRW-BTC'].price]; if (b.length > 7) btc7 = by['KRW-BTC'].price / b[b.length - 7] - 1; }
     // 처음엔 100개쯤 받아야 해서 셋씩 나란히 받아 둠(못 받은 건 아래에서 한 번 더)
     await Promise.all([0, 1, 2].map(async k => { for (let i = k; i < ok.length; i += 3) { try { await pkBars(ok[i].code); } catch { await sleep(1500); } } }));
-    const got = [], low = [], trd = [], miss = new Set(), score = {};
+    const got = [], low = [], trd = [], dvf = [], miss = new Set(), score = {};
     let bad = 0, rank = 0;
     for (const t of ok) {
       try {
         const b = await pkBars(t.code), l = t.code === 'KRW-BTC' ? lowWhy(b, t.price) : lowWhy(b, t.price, t.turnover, btc);
         if (l) low.push({ code: t.code, ...l });
+        const y = dvfWhy(b, t.price, t.turnover);
+        if (y) dvf.push({ code: t.code, ...y });
         const q = trdWhy(b, t.price, t.turnover);
         if (q) trd.push({ code: t.code, v: t.turnover, ...q });
         if (t.code !== 'KRW-BTC' && t.turnover >= PK_MIN && rank++ < PK_SCAN) { const w = pickWhy(b, t.price, t.turnover, t.rate, btc7); if (w) score[t.code] = w.score; if (w && w.score >= 2) got.push({ code: t.code, v: t.turnover, ...w }); }
@@ -3410,20 +3438,41 @@ async function loadPicks(force) {
       plUpdate('low', low, by, off, miss); plUpdate('trd', trd, by, off, miss); plUpdate('pk', got.slice(0, PK_MAX), by, off, miss, score);
       plSave();
     } catch (e) { console.warn('변화 기록', e); }
+    // 거래가 적은 코인(1억~10억)은 160개쯤 더 받아야 해서, 이 폴더를 최근 일주일 안에 연 기기에서만 위 폴더들을 다 그린 뒤 이어서 찾음
+    if (state.fi === DVG_FI) store.set('dvfUse', String(Date.now()));
+    const wide = Date.now() - (+store.get('dvfUse', '0') || 0) < 7 * 86400e3, put = done => {
+      dvf.sort((a, b) => a.d - b.d || b.k - a.k);
+      DVF.items = dvf.map(x => x.code); DVF.why = Object.fromEntries(dvf.map(x => [x.code, x.tags]));
+      DVF.items.forEach(c => { if (by[c] && !state.tickers[c]) state.tickers[c] = by[c]; });
+      if (done) DVF.note = DVF.items.length ? '' : '지금은 조건에 맞는 코인이 없어요.';
+    };
+    DVF.wide = wide;
+    if (wide) {
+      const thin = all.filter(t => !PK_STABLE.test(t.code) && !(FLAG.map[t.code] && FLAG.map[t.code].w) && t.turnover >= DVF_MIN && t.turnover < LOW_MIN);
+      if (thin.some(t => pkDay[t.code]?.d !== utcDay()) && !DVF.items.length) { put(false); pkRender(); }
+      let miss2 = 0;
+      await Promise.all([0, 1, 2].map(async k => { for (let i = k; i < thin.length && miss2 < 15; i += 3) { try { await pkBars(thin[i].code); } catch { miss2++; await sleep(1500); } } }));
+      for (const t of thin) { const b = pkDay[t.code]; if (!b || b.d !== utcDay()) { miss.add(t.code); continue; } const y = dvfWhy(b, t.price, t.turnover); if (y) dvf.push({ code: t.code, ...y }); }
+      const in2 = new Set([...ok, ...thin].map(t => t.code));
+      try { plUpdate('dvg', dvf, by, all.filter(t => !in2.has(t.code)).map(t => t.code), miss); plSave(); } catch (e) { console.warn('변화 기록', e); }
+    }
+    put(true);
     PK.note = PK.items.length ? '' : '지금은 조건 2가지 이상에 맞는 코인이 없어요.';
     for (const k of Object.keys(pkDay)) if (pkDay[k].d !== utcDay()) delete pkDay[k];
-    store.set('pkDay4', JSON.stringify(pkDay));
+    store.set('pkDay5', JSON.stringify(pkDay));
     [...PK.items, ...LOW.items, ...TRD.items].forEach(c => { if (by[c] && !state.tickers[c]) state.tickers[c] = by[c]; });
-  } catch { const m = '코인을 찾지 못했어요. 잠시 뒤 다시 시도할게요.'; PK.note = PK.items.length ? '' : m; LOW.note = LOW.items.length ? '' : m; TRD.note = TRD.items.length ? '' : m; store.set('pkDay4', JSON.stringify(pkDay)); }
+  } catch { const m = '코인을 찾지 못했어요. 잠시 뒤 다시 시도할게요.'; PK.note = PK.items.length ? '' : m; LOW.note = LOW.items.length ? '' : m; TRD.note = TRD.items.length ? '' : m; DVF.note = DVF.items.length ? '' : m; store.set('pkDay5', JSON.stringify(pkDay)); }
   PK.busy = false;
   pkRender();
+  // 찾는 사이에 이 폴더를 처음 열었으면 거래가 적은 코인까지 바로 이어서
+  if (state.fi === DVG_FI && PK.at && !DVF.wide) loadPicks(true);
 }
 function pkRender() {
   if (state.fi < PICK_FI) { renderFolders(); return; }
   renderWatch(); resubscribe(); prefetchFavs();
 }
 function pickBadge(code) {
-  const w = state.fi === TRD_FI ? TRD.why[code] : state.fi === LOW_FI ? LOW.why[code] : state.fi === PICK_FI ? PK.why[code] : null;
+  const w = state.fi === DVG_FI ? DVF.why[code] : state.fi === TRD_FI ? TRD.why[code] : state.fi === LOW_FI ? LOW.why[code] : state.fi === PICK_FI ? PK.why[code] : null;
   if (!w) return '';
   const cap = capOf(code);
   return plBadge(code) + w.map(([t, c]) => `<i class="bd ${c}">${t}</i>`).join('') + (cap ? `<i class="bd cap">시총 ${fmtCap(cap)}</i>` : '');
@@ -3436,18 +3485,18 @@ $('optPick').addEventListener('change', () => {
   store.set('pickOn', $('optPick').checked ? '1' : '0');
   if (!pickOn() && state.fi === PICK_FI) selectFolder(LOW_FI); else renderFolders();
 });
-for (const id of ['lowNote', 'trdNote', 'pickNote']) $(id).addEventListener('click', () => $(id).classList.toggle('open'));
+for (const id of ['lowNote', 'trdNote', 'dvgNote', 'pickNote']) $(id).addEventListener('click', () => $(id).classList.toggle('open'));
 // ---------- 자동 폴더 변화 기록: 새로 들어온 코인과 나간 코인, 그 이유(이 기기에만 저장) ----------
 // 목록을 새로 찾을 때마다 지난번과 비교. 앱이 닫혀 있던 동안의 변화는 다음에 열었을 때 한꺼번에 잡힘
 const PL_KEEP = 7 * 86400e3, PL_FLAP = 3600e3, PL_GAP = 20 * 60e3, PL_NEW = 86400e3;
 // cur: 지금 들어 있는 코인 { t 들어온 시각, g 그 직전에 확인한 시각, p 가격, r 이유, i 기록을 시작할 때부터 있던 코인, …조건값 }, out: 나간 코인, off: 지난번에 거래대금 등으로 후보에서 빠진 코인, seen: 변화 창을 본 시각
-var PLOG = { low: null, trd: null, pk: null };
+var PLOG = { low: null, trd: null, dvg: null, pk: null };
 try {
   const o = JSON.parse(store.get('pkLog', '{}')) || {};
   for (const k of Object.keys(PLOG)) { const x = o[k]; if (x && x.at > 0 && x.cur && typeof x.cur === 'object' && Array.isArray(x.out)) PLOG[k] = { at: +x.at, seen: +x.seen || 0, off: Array.isArray(x.off) ? x.off : [], out: x.out.filter(v => v && CODE_RE.test(v.c) && v.t > 0), cur: Object.fromEntries(Object.entries(x.cur).filter(([c, v]) => CODE_RE.test(c) && v && v.t > 0)) }; }
 } catch {}
 const plRo = v => v.toFixed(1) + (/[036]$/.test(v.toFixed(1)) ? '으로' : '로'); // 19.6으로, 41.2로
-const plKey = () => (state.fi === TRD_FI ? 'trd' : state.fi === LOW_FI ? 'low' : 'pk');
+const plKey = () => (state.fi === DVG_FI ? 'dvg' : state.fi === TRD_FI ? 'trd' : state.fi === LOW_FI ? 'low' : 'pk');
 const plSave = () => store.set('pkLog', JSON.stringify(PLOG));
 const plWon = v => (v >= 1e8 ? (v / 1e8).toFixed(v >= 1e10 ? 0 : 1) + '억' : Math.round(v / 1e4).toLocaleString('ko-KR') + '만');
 // 모든 폴더에 공통인 탈락 이유. min: 필요한 24시간 거래대금
@@ -3475,6 +3524,13 @@ const plOut = {
     if (!why.length && o.bd && utcDay() - o.bd >= 5 * 86400e3) return '돌파한 지 5일이 지나 자동으로 빠졌어요 (가격은 아직 선 위)';
     return why.join(' · ') || '최근 고점이 바뀌어 추세선이 새로 그려졌어요';
   },
+  dvg(c, t, o) {
+    const g = plGone(c, t, DVF_MIN);
+    if (g) return g;
+    if (o.lo && t.price < o.lo) return `두 번째 저점(${fmtP(c, o.lo)}) 아래로 내려갔어요`;
+    if (o.e && (utcDay() - o.e) / 86400e3 > DVF_DAYS) return `확정된 지 ${DVF_DAYS}일이 지나 자동으로 빠졌어요`;
+    return pkDay[c] ? '두 번째 저점 아래에서 마감한 날이 있어 빠졌어요' : '';
+  },
   pk(c, t, o) {
     const g = plGone(c, t, PK_MIN);
     if (g) return g;
@@ -3483,13 +3539,13 @@ const plOut = {
 };
 function plIn(k, x, back) {
   const r = k === 'low' ? (x.rsi <= LOW_RSI ? `일봉 RSI가 ${plRo(x.rsi)} ${LOW_RSI} 이하예요` : `거래가 붙는데 가격이 버텨요 (★, RSI ${x.rsi.toFixed(1)})`)
-    : k === 'trd' ? `하락 추세선을 ${x.d > 1 ? x.d + '일 전에' : x.d ? '어제' : '오늘'} 넘었고 MA20 위예요` : x.tags.filter(q => q[1] !== 'hotw').map(q => q[0]).join(' · ');
+    : k === 'dvg' ? '가격 저점은 내려갔는데 일봉 RSI 저점은 올라갔어요' : k === 'trd' ? `하락 추세선을 ${x.d > 1 ? x.d + '일 전에' : x.d ? '어제' : '오늘'} 넘었고 MA20 위예요` : x.tags.filter(q => q[1] !== 'hotw').map(q => q[0]).join(' · ');
   return (back ? '거래대금이 기준을 넘어 다시 후보가 됐어요 · ' : '') + r;
 }
 // list: 이번에 맞은 코인 [{ code, … }], by: 시세, off: 후보에서 빠진 코인, bad: 자료를 못 받은 코인(판단 보류), ex: 이유에 쓸 값
 function plUpdate(k, list, by, off, bad, ex) {
   const now = Date.now(), L = PLOG[k], first = !L, S = L || (PLOG[k] = { at: now, seen: now, cur: {}, out: [], off: [] }), g = first ? 0 : S.at;
-  const extra = x => (k === 'low' ? { rsi: x.rsi, star: x.star ? 1 : 0 } : k === 'trd' ? { line: x.line, bd: utcDay() - x.d * 86400e3 } : { n: x.score });
+  const extra = x => (k === 'low' ? { rsi: x.rsi, star: x.star ? 1 : 0 } : k === 'dvg' ? { lo: x.lo, e: x.e } : k === 'trd' ? { line: x.line, bd: utcDay() - x.d * 86400e3 } : { n: x.score });
   const has = new Set(list.map(x => x.code));
   for (const c of Object.keys(S.cur)) {
     if (has.has(c) || bad.has(c)) continue;
@@ -5622,6 +5678,7 @@ var HELP = {
   btrk: ['뱃지', '추적', ['‘추적 시작’을 누른 때의 가격에서 지금까지 얼마나 움직였는지예요. 실제로 산 것과는 상관없어요.'], /^추적/],
   bmine: ['뱃지', '내 +○% · 평단', ['평단은 내가 산 평균 가격이에요. ‘평단’에 적어 둔 가격으로 계산한 내 수익률이 뱃지로 떠요. 수수료는 넣지 않았어요.'], /^내 /],
   bdump: ['과매도·추세 폴더', '거래 ○배 급락', ['최근 5일 안에 거래대금이 평소(앞 20일 평균)의 2배를 넘으면서 하루에 5% 넘게 내린 날이 있었다는 뜻이에요.', '많이 던져진 흔적일 뿐이고, 지난 기록에서 이런 코인이 더 잘 오르지는 않았어요.'], /급락/],
+  bdvf: ['과매도·추세 폴더', '상승 다이버전스 폴더', ['일봉에서 가격 저점은 더 내려갔는데 RSI 저점은 올라간 코인이에요. 확정된 지 14일이 지나거나 두 번째 저점 아래로 내려가면 빠져요.', '‘두 번째 저점보다 +○%’가 크면 이미 많이 오른 거예요. ‘오늘 거래 ○배’는 최근 20일 평균과 비교한 24시간 거래대금이에요. ‘거래 적음’은 하루 10억 원이 안 되는 코인이라 사고팔기 어렵고 크게 출렁일 수 있어요.'], /^(다이버전스 |두 번째 저점|오늘 거래|거래 적음|RSI \d+\.\d → |\d+\/\d+·\d+\/\d+ 저점)/],
   brsid: ['과매도·추세 폴더', '일봉 RSI', ['하루짜리 봉으로 계산한 RSI예요. 어제 마감 값과 비교해 오르는 중인지 내려가는 중인지도 보여요. 과매도 관찰 폴더는 35 이하를 모아요.'], /^일봉 RSI/],
   bbot: ['과매도·추세 폴더', '바닥권 ○일째', ['일봉 RSI가 35 이하로 내려온 지 며칠째인지예요. 가격이 바닥이라는 뜻은 아니에요.'], /^바닥권/],
   b60: ['과매도·추세 폴더', '60일 최저 · 60일 저점보다', ['지난 60일 가장 낮은 종가와 지금 가격을 비교한 거예요. ‘60일 최저’면 그보다 더 내려온 상태예요.'], /^60일/],
@@ -5732,7 +5789,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 79';
+$('ver').textContent = '버전 80';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
