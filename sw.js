@@ -1,10 +1,10 @@
 // 앱 화면 파일만 저장해 두고, 시세(API)는 항상 네트워크에서 받음
-const CACHE = 'subro-v86';
+const CACHE = 'subro-v87';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'vendor/lightweight-charts.standalone.production.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
-  'data/upbit-markets.json', 'download/', 'vendor/qrcode.js',
+  'data/upbit-markets.json', 'data/unlocks.json', 'download/', 'vendor/qrcode.js',
 ];
 self.addEventListener('install', e => {
   // 브라우저 캐시를 거치지 않고 새로 받아 저장

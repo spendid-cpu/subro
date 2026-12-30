@@ -3030,7 +3030,7 @@ function renderFlagBar() {
   const code = state.market, f = FLAG && FLAG.map[code], s = SUP && supOf(code), u = SUP && nextUnlock(code), el = $('flagBar');
   const head = f ? (f.w ? '유의 종목' : '주의') : '', out = [];
   if (f && f.c.length) out.push(f.c.map(k => (FLAG_KO[k] ? FLAG_KO[k][1] : '기타')).join(' · '));
-  if (u) out.push(`락업 ${ddayTxt(dday(u.d))}${u.p ? ` (${u.p}%)` : ''}`);
+  if (u) out.push(`락업 ${ddayTxt(dday(u.d))}${u.p ? ` (${u.p}%)` : unlPct(code, u) ? ` (${pctR(unlPct(code, u))})` : ''}`);
   if (s) out.push(`유통 ${pct0(s[0] / s[1])}${!tagsOf(code).length && s[0] / s[1] < 0.9995 ? ` · 묶인 물량 ${pct0(1 - s[0] / s[1])}` : ''}`);
   trackView();
   const tags = tagText(code, f ? 1 : 2);
@@ -3109,7 +3109,15 @@ function supGrow(code) {
 }
 const dday = d => { const [y, m, k] = d.split('-').map(Number), n = new Date(); return Math.round((Date.UTC(y, m - 1, k) - Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())) / 86400e3); };
 const ddayTxt = n => (n > 0 ? `D-${n}` : n === 0 ? 'D-DAY' : `${-n}일 지남`);
-const nextUnlock = code => (UNL[supBase(code)] || []).filter(x => dday(x.d) >= 0).sort((a, b) => dday(a.d) - dday(b.d))[0] || null;
+// 여러 일정 사이트에서 날짜가 맞는 것만 골라 확인한 목록. 물량은 사이트마다 달라 범위로 두고, 비율은 지금 유통량으로 계산
+var ULK = { checked: '', map: {} };
+const unlAll = code => (ULK.map[supBase(code)] || []).concat(UNL[supBase(code)] || []).sort((a, b) => a.d.localeCompare(b.d));
+const unlPct = (code, u) => { const s = supOf(code); return u.lo && s && s[0] ? [u.lo / s[0] * 100, u.hi / s[0] * 100] : null; };
+const pctR = p => { const f = v => (v >= 10 ? v.toFixed(0) : v.toFixed(1)), a = f(p[0]), b = f(p[1]); return a === b ? a + '%' : `${a}~${b}%`; };
+async function loadUnlocks() {
+  try { const d = await getJSON('data/unlocks.json'); if (d && d.map) { ULK = d; renderFlags(); } } catch {}
+}
+const nextUnlock = code => unlAll(code).filter(x => dday(x.d) >= 0).sort((a, b) => dday(a.d) - dday(b.d))[0] || null;
 // 최대 발행량과 지금 물량의 차이가 무엇인지 확실한 코인만 적어 둠. 나머지는 받는 자료로 구분이 안 됨
 const SUP_MINE = ['BTC', 'BCH', 'BSV', 'XEC', 'ETC', 'TAO'], SUP_BURN = ['PONS', 'BNB'];
 function supGap(code, s) {
@@ -3123,7 +3131,7 @@ function supGap(code, s) {
 const pct0 = v => (v * 100 >= 99.95 ? '100' : v * 100 < 10 ? (v * 100).toFixed(1) : Math.round(v * 100)) + '%';
 function supplyBadge(code) {
   const s = supOf(code), g = supGrow(code), u = nextUnlock(code), out = [];
-  if (u && dday(u.d) <= 30) out.push(`<i class="bd funl">락업 ${ddayTxt(dday(u.d))}</i>`);
+  if (u && dday(u.d) <= 30) { const p = unlPct(code, u); out.push(`<i class="bd funl">락업 ${ddayTxt(dday(u.d))}${p && p[1] >= 5 ? ' · ' + Math.round(p[1]) + '%' : ''}</i>`); }
   if (g && g.r >= 0.02) out.push(`<i class="bd fcau">유통 +${(g.r * 100).toFixed(1)}%</i>`);
   if (s && s[0] / s[1] < 0.3) out.push(`<i class="bd fsup">유통 ${pct0(s[0] / s[1])}뿐</i>`);
   return out.join('');
@@ -3141,13 +3149,14 @@ function supplyHtml(code) {
       ${g ? `<dt>최근 ${g.days}일 유통량</dt><dd>${g.r > 0.0005 ? '+' + (g.r * 100).toFixed(2) + '% 늘어남' : g.r < -0.0005 ? (g.r * 100).toFixed(2) + '% 줄어듦' : '변화 없음'}</dd>` : ''}</dl>
       <p class="hint3">${left / s[1] < 0.0005 ? '지금 있는 코인은 모두 시장에 나와 있어서, 락업이 풀려 쏟아질 물량은 없어요.' : '묶여 있는 물량에는 팀·투자자 락업, 재단 보유분, 앞으로 줄 보상이 섞여 있어요. 언제 풀리는지는 이 숫자로 알 수 없어요.'}${supGap(code, s) ? '<br>' + supGap(code, s) : ''}</p>`;
   } else h += `<h3>유통량</h3><p class="hint3">${SUP.t[supBase(code)] ? '이 코인은 믿을 만한 유통량 값이 없어요.' : '유통량을 받는 중이에요. 1~2분 뒤 다시 열어 주세요.'}</p>`;
-  const list = (UNL[supBase(code)] || []).slice().sort((a, b) => a.d.localeCompare(b.d));
-  // 자동으로 받을 수 있는 무료 일정 자료가 없어 바로 찾아보는 버튼만 둠. 예전에 직접 적어 둔 일정은 그대로 보여 줌
+  const list = unlAll(code).filter(x => !x.lo || dday(x.d) >= 0), au = list.some(x => x.lo);
+  // 확인한 일정이 없으면 찾아보는 버튼만 둠. 예전에 직접 적어 둔 일정은 지울 수 있게 그대로 보여 줌
   const b = supBase(code), en = (mk('KRW-' + b) || {}).en || '', q = encodeURIComponent(`${/^[A-Za-z0-9 .()\/-]+$/.test(en) ? en + ' ' : ''}${b} token unlock schedule`);
   h += `<h3>락업 해제 일정 ${qm('unlock')}</h3>
-    ${list.length ? `<ul class="unl">${list.map(x => `<li><b>${esc(x.d)}</b><span>${x.p ? '전체의 ' + x.p + '%' : ''}</span><em class="${dday(x.d) >= 0 && dday(x.d) <= 7 ? 'soon' : ''}">${ddayTxt(dday(x.d))}</em><button data-unldel="${esc(x.d)}" class="ghost" aria-label="${esc(x.d)} 일정 지우기">✕</button></li>`).join('')}</ul>` : ''}
+    ${list.length ? `<ul class="unl">${list.map(x => { const p = unlPct(code, x), am = x.lo ? (fmtQty(x.lo) === fmtQty(x.hi) ? fmtQty(x.lo) : fmtQty(x.lo) + '~' + fmtQty(x.hi)) : ''; return `<li><b>${esc(x.d)}</b><span>${x.lo ? `약 ${am}${p ? `<br>지금 유통량의 ${pctR(p)}` : ''}` : (x.p ? '전체의 ' + x.p + '% · ' : '') + '직접 적음'}</span><em class="${dday(x.d) >= 0 && dday(x.d) <= 7 ? 'soon' : ''}">${ddayTxt(dday(x.d))}</em>${x.lo ? `<small>확인한 곳: ${x.src.map(v => `<a href="${esc(v[1])}" target="_blank" rel="noopener noreferrer">${esc(v[0])}</a>`).join(' · ')}</small>` : `<button data-unldel="${esc(x.d)}" class="ghost" aria-label="${esc(x.d)} 일정 지우기">✕</button>`}</li>`; }).join('')}</ul>` : ''}
+    <p class="hint3">${au ? `${esc(ULK.checked)}에 확인한 예정이에요. 사이트마다 날짜가 하루 이틀, 물량이 꽤 다를 수 있고 나중에 바뀌기도 해요.` : '아직 확인해 둔 일정이 없어요. 락업이 없다는 뜻은 아니에요.'}</p>
     <div class="nwlk"><a href="https://www.google.com/search?q=${q}" target="_blank" rel="noopener noreferrer">이 코인 일정 검색</a><a href="https://defillama.com/unlocks" target="_blank" rel="noopener noreferrer">DefiLlama 전체 일정</a></div>
-    <p class="hint3">일정은 다른 사이트에서 열려요. 유통량 출처: CoinGecko</p>`;
+    <p class="hint3">버튼은 다른 사이트로 열려요. 유통량 출처: CoinGecko</p>`;
   return h;
 }
 $('flagDlg').addEventListener('click', e => {
@@ -3159,6 +3168,7 @@ $('flagDlg').addEventListener('click', e => {
   $('supBody').innerHTML = supplyHtml(state.market);
   renderFlags();
 });
+setTimeout(loadUnlocks, 1500);
 setTimeout(loadSupply, 6000);
 setInterval(() => { if (document.visibilityState === 'visible') loadSupply(); }, 5000);
 
@@ -5866,7 +5876,7 @@ var HELP = {
   high1: ['시세', '1년 고점 대비', ['지난 1년 가장 높았던 가격에서 지금 얼마나 내려와 있는지예요.']],
   cap: ['시세', '시총(시가총액)', ['가격 × 시장에 풀린 코인 수예요. 코인의 덩치예요. 작을수록 적은 돈에도 가격이 크게 움직여요.'], /^시총/],
   supply: ['시세', '유통량', ['만들어진 코인 가운데 실제로 시장에 풀려 거래되는 양이에요.', '‘유통 28%뿐’은 72%가 아직 묶여 있다는 뜻이고, 나중에 풀리면 파는 물량이 될 수 있어요. ‘유통 +3%’는 최근 7일쯤 사이 풀린 물량이 그만큼 늘었다는 뜻이에요.'], /^유통/],
-  unlock: ['시세', '락업 · 락업 해제', ['팀이나 투자자의 코인을 정해진 날까지 못 팔게 묶어 두는 게 락업이에요. 그날이 되면 풀려서 팔 수 있어요.', '날짜는 코인마다 달라요. 뉴스·정보의 ‘이 코인 일정 검색’에서 찾아볼 수 있어요. 예전에 직접 적어 둔 일정이 있으면 ‘락업 D-7’처럼 남은 날도 보여요.'], /^락업/],
+  unlock: ['시세', '락업 · 락업 해제', ['팀이나 투자자의 코인을 정해진 날까지 못 팔게 묶어 두는 게 락업이에요. 그날이 되면 풀려서 팔 수 있어요.', '‘락업 D-19 · 36%’는 19일 뒤에 지금 유통량의 36%쯤 되는 물량이 풀릴 예정이라는 뜻이에요. 30일 안에 풀리는 것만 뱃지로 보이고, 5%가 안 되면 숫자는 빼요. 확인해 둔 코인만 나오니 뱃지가 없다고 락업이 없는 건 아니에요.'], /^락업/],
   // 목록 뱃지
   warn: ['뱃지', '유의', ['업비트가 거래 유의 종목으로 지정한 코인이에요. 문제가 해결되지 않으면 거래 지원이 끝날(상장폐지) 수 있어요.'], /^유의$/],
   caution: ['뱃지', '주의', ['업비트가 띄운 시장 경보예요. 급등락(가격이 크게 움직임), 거래량(거래 급증), 입금(업비트로 들어온 코인 급증), 가격차(해외와 가격 차이), 소수계정(적은 계정에 거래 집중)이 있어요.'], /^주의 /],
@@ -5994,7 +6004,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 86';
+$('ver').textContent = '버전 87';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

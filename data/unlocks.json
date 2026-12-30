@@ -1,0 +1,275 @@
+{
+ "checked": "2026-12-30",
+ "map": {
+  "SUI": [
+   {
+    "d": "2027-01-01",
+    "lo": 10800000,
+    "hi": 12840000,
+    "src": [
+     [
+      "Tokenomist",
+      "https://tokenomist.ai/sui"
+     ],
+     [
+      "MrNasDog",
+      "https://mrnasdog.com/token-unlocks/january-2027"
+     ]
+    ]
+   }
+  ],
+  "ENA": [
+   {
+    "d": "2027-01-05",
+    "lo": 93750000,
+    "hi": 93750000,
+    "src": [
+     [
+      "DefiLlama",
+      "https://defillama.com/unlocks/ethena"
+     ],
+     [
+      "CryptoIA",
+      "https://www.cryptoia.ai/unlocks"
+     ]
+    ]
+   }
+  ],
+  "STABLE": [
+   {
+    "d": "2027-01-08",
+    "lo": 1930000000,
+    "hi": 1930000000,
+    "src": [
+     [
+      "RootData",
+      "https://www.rootdata.com/projects/detail/stable?k=MTg0Mzk%3D"
+     ],
+     [
+      "OKX",
+      "https://www.okx.com/en-us/orbit/post/96107977502304"
+     ]
+    ]
+   }
+  ],
+  "APT": [
+   {
+    "d": "2027-01-11",
+    "lo": 4540000,
+    "hi": 4540000,
+    "src": [
+     [
+      "MrNasDog",
+      "https://mrnasdog.com/token-unlocks/january-2027"
+     ],
+     [
+      "Phemex",
+      "https://phemex.com/blogs/january-2027-crypto-token-unlock-calendar"
+     ]
+    ]
+   }
+  ],
+  "PUMP": [
+   {
+    "d": "2027-01-14",
+    "lo": 6870000000,
+    "hi": 6870000000,
+    "src": [
+     [
+      "CoinGlass",
+      "https://www.coinglass.com/currencies/PUMP/vesting"
+     ],
+     [
+      "Blockworks",
+      "https://app.blockworks.com/projects/pump-fun/token-unlocks"
+     ]
+    ]
+   }
+  ],
+  "PIEVERSE": [
+   {
+    "d": "2027-01-14",
+    "lo": 8300000,
+    "hi": 33400000,
+    "src": [
+     [
+      "Tokenomist",
+      "https://tokenomist.ai/pieverse"
+     ],
+     [
+      "Tokenomics",
+      "https://app.tokenomics.com/tokenomics/pieverse/unlocks"
+     ]
+    ]
+   },
+   {
+    "d": "2027-02-14",
+    "lo": 86380000,
+    "hi": 86380000,
+    "src": [
+     [
+      "CryptoRank",
+      "https://cryptorank.io/price/pieverse/vesting"
+     ],
+     [
+      "CoinMarketCap",
+      "https://coinmarketcap.com/cmc-ai/pieverse/latest-updates/"
+     ]
+    ]
+   }
+  ],
+  "SEI": [
+   {
+    "d": "2027-01-15",
+    "lo": 55560000,
+    "hi": 112960000,
+    "src": [
+     [
+      "Tokenomist",
+      "https://tokenomist.ai/sei-network/competitor-analysis"
+     ],
+     [
+      "Blockworks",
+      "https://app.blockworks.com/projects/sei-network/token-unlocks"
+     ]
+    ]
+   }
+  ],
+  "STRK": [
+   {
+    "d": "2027-01-15",
+    "lo": 127000000,
+    "hi": 127000000,
+    "src": [
+     [
+      "Phemex",
+      "https://phemex.com/blogs/january-2027-crypto-token-unlock-calendar"
+     ],
+     [
+      "MrNasDog",
+      "https://mrnasdog.com/token-unlocks/january-2027"
+     ]
+    ]
+   }
+  ],
+  "ARB": [
+   {
+    "d": "2027-01-16",
+    "lo": 92650000,
+    "hi": 92650000,
+    "src": [
+     [
+      "CoinGlass",
+      "https://www.coinglass.com/currencies/ARB/vesting"
+     ],
+     [
+      "DefiLlama",
+      "https://defillama.com/unlocks/arbitrum"
+     ]
+    ]
+   }
+  ],
+  "ZK": [
+   {
+    "d": "2027-01-17",
+    "lo": 173400000,
+    "hi": 173400000,
+    "src": [
+     [
+      "CoinLaunch",
+      "https://coinlaunch.space/projects/zksync/vesting/"
+     ],
+     [
+      "CryptoRank",
+      "https://cryptorank.io/price/zksync/vesting"
+     ]
+    ]
+   }
+  ],
+  "ONDO": [
+   {
+    "d": "2027-01-18",
+    "lo": 1710000000,
+    "hi": 1940000000,
+    "src": [
+     [
+      "Tokenomist",
+      "https://tokenomist.ai/ondo-finance"
+     ],
+     [
+      "Tokenomics",
+      "https://app.tokenomics.com/tokenomics/ondo/unlocks"
+     ]
+    ]
+   }
+  ],
+  "ZRO": [
+   {
+    "d": "2027-01-20",
+    "lo": 12700000,
+    "hi": 23630000,
+    "src": [
+     [
+      "DefiLlama",
+      "https://defillama.com/unlocks/layerzero"
+     ],
+     [
+      "Phemex",
+      "https://phemex.com/blogs/january-2027-crypto-token-unlock-calendar"
+     ]
+    ]
+   }
+  ],
+  "KAITO": [
+   {
+    "d": "2027-01-20",
+    "lo": 17600000,
+    "hi": 17600000,
+    "src": [
+     [
+      "CoinGecko",
+      "https://www.coingecko.com/en/coins/kaito"
+     ],
+     [
+      "CryptoIA",
+      "https://www.cryptoia.ai/unlocks"
+     ]
+    ]
+   }
+  ],
+  "MON": [
+   {
+    "d": "2027-01-24",
+    "lo": 492700000,
+    "hi": 945500000,
+    "src": [
+     [
+      "Vestream",
+      "https://www.vestream.io/tokens/mon"
+     ],
+     [
+      "CoinLaunch",
+      "https://coinlaunch.space/projects/monad/vesting/"
+     ]
+    ]
+   }
+  ],
+  "XPL": [
+   {
+    "d": "2027-01-25",
+    "lo": 228000000,
+    "hi": 228000000,
+    "src": [
+     [
+      "MrNasDog",
+      "https://mrnasdog.com/token-unlocks/january-2027"
+     ],
+     [
+      "Phemex",
+      "https://phemex.com/blogs/january-2027-crypto-token-unlock-calendar"
+     ]
+    ]
+   }
+  ]
+ }
+}
