@@ -3501,8 +3501,11 @@ function plBtn() {
   const a = plIns(S).filter(o => o.t > S.seen && pkFit(o.c)).length, b = plOuts(S).filter(o => o.t > S.seen && pkFit(o.c)).length;
   return `<button data-plopen aria-haspopup="dialog" aria-label="들어오고 나간 코인${a || b ? `, 새로 들어옴 ${a}개, 나감 ${b}개` : ''}">변화${a ? ` <b class="plin">+${a}</b>` : ''}${b ? ` <b class="plout">−${b}</b>` : ''}</button>`;
 }
+// 재진입: 최근 7일 안에 이 폴더에서 나간 적이 있는 코인. 나간 기록에서 찾으므로 전에 다시 들어온 코인도 바로 표시됨
+const plBack = (S, c, t) => S.out.filter(x => x.c === c && x.t <= t && Date.now() - x.t < PL_KEEP);
 function plBadge(code) {
-  const o = PLOG[plKey()]?.cur[code];
+  const S = PLOG[plKey()], o = S?.cur[code];
+  if (o && !o.i && plBack(S, code, o.t).length) return `<i class="bd back">재진입${Date.now() - o.t >= PL_NEW || (o.g && o.t - o.g > PL_GAP) ? '' : trkAge(o.t) === '방금' ? ' 방금' : ' ' + trkAge(o.t) + ' 전'}</i>`;
   return o && !o.i && Date.now() - o.t < PL_NEW ? `<i class="bd new">NEW ${o.g && o.t - o.g > PL_GAP ? '' : trkAge(o.t) === '방금' ? '방금' : trkAge(o.t) + ' 전'}</i>`.replace(' </i>', '</i>') : '';
 }
 // 앱이 닫혀 있던 동안의 변화는 정확한 시각을 몰라 구간으로 적음
@@ -3513,11 +3516,11 @@ function plRender() {
   if (!S) { $('plBody').innerHTML = '<p class="hint3">목록을 한 번 찾은 뒤부터 기록해요.</p>'; return; }
   const pc = r => `<em class="${cls(r)}">${trkPct(r)}</em>`, fit = a => a.filter(o => pkFit(o.c));
   const ai = plIns(S), ao = plOuts(S), ins = fit(ai), outs = fit(ao), hid = ai.length + ao.length - ins.length - outs.length;
-  const row = (o, r, sub) => `<li><button data-plgo="${esc(o.c)}"><span class="plh"><b>${esc(labelOf(o.c))}</b>${o.t > plSeen ? '<i class="bd new">NEW</i>' : ''}${r == null ? '' : pc(r)}</span><span class="plr">${esc(o.r)}</span><small>${sub}</small></button></li>`;
+  const row = (o, r, sub, bk) => `<li><button data-plgo="${esc(o.c)}"><span class="plh"><b>${esc(labelOf(o.c))}</b>${o.t > plSeen ? '<i class="bd new">NEW</i>' : ''}${bk ? `<i class="bd back">재진입${bk.length > 1 ? ` ${bk.length}번째` : ''}</i>` : ''}${r == null ? '' : pc(r)}</span><span class="plr">${esc(o.r)}</span>${bk ? `<span class="plr plbk">지난번엔 ${trkWhen(bk[0].t)}에 나갔어요: ${esc(bk[0].r)}${bk[0].p && o.p ? ` · 그 뒤 다시 들어올 때까지 ${pc(o.p / bk[0].p - 1)}` : ''}</span>` : ''}<small>${sub}</small></button></li>`;
   const px = c => state.tickers[c]?.price || 0;
   const tab = (v, t, n) => `<button data-pltab="${v}" aria-pressed="${plTab === v}">${t} ${n}</button>`, none = '<p class="hint3">아직 없어요.</p>';
   const h = `<div class="pfopt">${tab('in', '들어옴', ins.length)}${tab('out', '나감', outs.length)}</div>`
-    + (plTab === 'in' ? (ins.length ? `<p class="hint3">%는 들어온 뒤 지금까지의 가격 변화예요.</p><ul class="pll">${ins.map(o => row(o, px(o.c) && o.p ? px(o.c) / o.p - 1 : null, plWhen(o))).join('')}</ul>` : none)
+    + (plTab === 'in' ? (ins.length ? `<p class="hint3">%는 들어온 뒤 지금까지의 가격 변화예요.</p><ul class="pll">${ins.map(o => row(o, px(o.c) && o.p ? px(o.c) / o.p - 1 : null, plWhen(o), (b => b.length && b)(plBack(S, o.c, o.t)))).join('')}</ul>` : none)
       : outs.length ? `<p class="hint3">%는 폴더에 있던 동안의 가격 변화예요.</p><ul class="pll">${outs.map(o => row(o, o.p && o.in.p ? o.p / o.in.p - 1 : null, plWhen(o) + (o.in.i ? ' · 기록을 시작할 때부터 있던 코인' : ''))).join('')}</ul>` : none)
     + `<p class="hint3">${hid ? `필터로 가려진 변화가 ${hid}개 더 있어요. ` : ''}최근 7일 변화예요. 관심종목 화면을 보는 동안 5분마다 확인하고, 그 밖의 변화는 다시 열 때 잡아요. 그사이 들어왔다 나간 코인은 빠질 수 있어요.</p>`;
   if ($('plBody').innerHTML !== h) $('plBody').innerHTML = h;
@@ -5524,6 +5527,7 @@ var HELP = {
   bsr: ['뱃지', 'SR▲ · SR▼', ['방금 닫힌 봉에서 My Cloud SR 지표의 신호가 나온 거예요. ▲는 롱(오르는 쪽), ▼는 숏(내리는 쪽) 신호예요.'], / SR[▲▼]/],
   bvol: ['뱃지', '거래량×3', ['방금 닫힌 봉의 거래량이 앞 20봉 평균의 몇 배인지예요. ▲는 오른 봉, ▼는 내린 봉이에요.'], /거래량×/],
   bnew: ['뱃지', 'NEW', ['자동 폴더에 새로 들어온 코인이에요. 언제 들어왔는지 같이 보여요.'], /^NEW/],
+  bback: ['뱃지', '재진입', ['최근 7일 안에 이 폴더에서 나갔다가 다시 들어온 코인이에요. ‘변화’ 버튼을 누르면 지난번에 왜 나갔는지도 보여요.', '다시 들어왔다고 더 오른다는 뜻은 아니에요. 조건 근처에서 오르내리는 코인일 수도 있어요.'], /^재진입/],
   btrk: ['뱃지', '추적', ['‘추적 시작’을 누른 때의 가격에서 지금까지 얼마나 움직였는지예요. 실제로 산 것과는 상관없어요.'], /^추적/],
   bmine: ['뱃지', '내 +○% · 평단', ['평단은 내가 산 평균 가격이에요. ‘평단’에 적어 둔 가격으로 계산한 내 수익률이 뱃지로 떠요. 수수료는 넣지 않았어요.'], /^내 /],
   bdump: ['과매도·추세 폴더', '거래 ○배 급락', ['최근 5일 안에 거래대금이 평소(앞 20일 평균)의 2배를 넘으면서 하루에 5% 넘게 내린 날이 있었다는 뜻이에요.', '많이 던져진 흔적일 뿐이고, 지난 기록에서 이런 코인이 더 잘 오르지는 않았어요.'], /급락/],
@@ -5637,7 +5641,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 76';
+$('ver').textContent = '버전 77';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
