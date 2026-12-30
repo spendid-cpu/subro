@@ -1323,6 +1323,7 @@ const IND = [
   { id: 'vwap', name: 'VWAP', desc: '거래량 가중 평균가 · 매일 오전 9시 초기화 · 일봉 이상에서는 안 그려요', pane: 'main', on: false },
   { id: 'csr',  name: 'My Cloud SR', desc: '1분 구름 60·200 · 큰 추세 1200 · 구름 되돌림 신호와 손익(R) 계산', pane: 'main', on: false },
   { id: 'vp',   name: '매물대(볼륨 프로파일)', desc: '', pane: 'main', on: true },
+  { id: 'dvg',  name: 'RSI 다이버전스', desc: '', pane: 'main', on: true },
   { id: 'vol',  name: '거래량', desc: '캔들 아래 막대', pane: 'main', on: true },
   { id: 'rsi',  name: 'RSI', desc: '14 · 기준선 70/30', pane: 'sub', on: false },
   { id: 'srsi', name: '스토캐스틱 RSI ① 빠름', desc: '', pane: 'sub', on: true },
@@ -1357,6 +1358,7 @@ const IP = {
   bb:    [['n', '기간', 20, 2, 300, 1], ['k', '표준편차 배수', 2, 0.5, 5, 0.1]],
   ichi:  [['c', '전환선', 9, 1, 100, 1], ['b', '기준선', 26, 1, 200, 1], ['s', '선행스팬2', 52, 1, 300, 1], ['d', '이동(후행)', 26, 1, 200, 1]],
   vp:    [['n', '가격 칸 수', 40, 10, 120, 1], ['v', '핵심 구간 %', 70, 30, 95, 1]],
+  dvg:   [['w', '저점·고점 확정 봉 수', 5, 2, 15, 1], ['f', '두 점 최대 간격', 60, 10, 200, 1]],
   st:    [['n', 'ATR 기간', 10, 1, 200, 1], ['f', '배수', 3, 0.5, 20, 0.1]],
   psar:  [['st', '가속도', 0.02, 0.001, 0.2, 0.001], ['mx', '최대 가속도', 0.2, 0.01, 1, 0.01]],
   rsi:   [['n', '기간', 14, 2, 200, 1], ['hi', '위 기준선', 70, 50, 100, 1], ['lo', '아래 기준선', 30, 0, 50, 1]],
@@ -1409,7 +1411,7 @@ function setPv(id, k, v) {
 }
 const lv2 = id => [pv(id, 'hi'), pv(id, 'lo')];
 // 지표 목록에 보여 줄 설명(지금 수치 반영)
-const IND_TAIL = { vp: '화면에 보이는 구간에서 많이 거래된 가격대. 노란 점선이 가장 많은 곳', sqz: '가운데 띠가 주황이면 눌림(큰 움직임 전 조용한 구간), 막대는 힘의 방향', ichi: '전환·기준·선행·후행', st: '초록 상승 · 분홍 하락 · 화살표는 방향이 바뀐 봉', psar: '점', rsi: '', srsi: '', stoch: '', dmi: '+DI, -DI, ADX', atr: '평균 변동폭', mfi: '거래량 반영 RSI' };
+const IND_TAIL = { dvg: '가격과 RSI의 방향이 엇갈린 자리를 선으로 이어요. RSI 기간은 RSI 지표 설정을 따라요', vp: '화면에 보이는 구간에서 많이 거래된 가격대. 노란 점선이 가장 많은 곳', sqz: '가운데 띠가 주황이면 눌림(큰 움직임 전 조용한 구간), 막대는 힘의 방향', ichi: '전환·기준·선행·후행', st: '초록 상승 · 분홍 하락 · 화살표는 방향이 바뀐 봉', psar: '점', rsi: '', srsi: '', stoch: '', dmi: '+DI, -DI, ADX', atr: '평균 변동폭', mfi: '거래량 반영 RSI' };
 function descOf(d) {
   const ps = IP[d.id];
   if (!ps) return d.desc;
@@ -1570,7 +1572,8 @@ function buildIndicators() {
   setTimeout(placeGrips, 0);
 }
 
-function vpRedraw() { if (typeof vpReady !== "undefined" && vpReady) { vpMain.key = ''; vpMain.redraw?.(); } }
+function vpRedraw() { if (typeof vpReady !== "undefined" && vpReady) { vpMain.key = ''; vpMain.redraw?.(); }
+  if (typeof dvgReady !== 'undefined' && dvgReady) { dvgMain.key = ''; dvgR = dvgBind(indSeries, dvgMain.get); dvgMain.redraw?.(); } }
 function indData() {
   const a = state.candles.map(c => c.close);
   const out = {};
@@ -4070,6 +4073,76 @@ function vpText() { const p = vpMain.p; return p && vpMain.code === state.market
 vpMain.onCalc = () => { const e = $('legVp'); if (e) e.textContent = vpText(); };
 candleS.attachPrimitive(vpMain);
 var vpReady = true;
+// ---------- RSI 다이버전스: 가격과 RSI의 저점(고점)끼리 이은 방향이 반대인 자리를 선으로 ----------
+// 저점·고점은 양옆 w봉보다 낮거나(높거나) 같을 때만. 오른쪽 w봉이 마감된 뒤에야 확정되므로 그만큼 늦게 나오고, 나온 뒤에는 바뀌지 않음
+// 업비트 원화 코인 2년 일봉으로 재 보니 아무 때나 산 것과 성적 차이가 거의 없었음 → 폴더 뱃지로는 쓰지 않고 차트 표시만
+function rsiDivs(cs, r, w, far) {
+  const out = [], n = cs.length - 1; // 마지막 봉은 아직 안 끝났으므로 뺌
+  for (const s of [1, -1]) {
+    let last = -1;
+    for (let i = Math.max(20, w + 15); i + w < n; i++) {
+      let ok = r[i] != null;
+      for (let j = i - w; ok && j <= i + w; j++) if (r[j] == null || s * r[j] < s * r[i]) ok = false;
+      if (!ok) continue;
+      const p = k => (s > 0 ? cs[k].low : cs[k].high);
+      if (last >= 0 && i - last >= 5 && i - last <= far && s * p(i) < s * p(last) && s * r[i] > s * r[last])
+        out.push({ s, a: last, b: i, t: [cs[last].time, cs[i].time], p: [p(last), p(i)], r: [r[last], r[i]] });
+      last = i;
+    }
+  }
+  return out.sort((x, y) => x.b - y.b);
+}
+const DVG_C = { 1: '#b8f34a', '-1': '#ff9f45' };
+// which: 'p' 캔들 위, 'r' RSI 창 위
+class DivLines {
+  constructor(get, which) { this.get = get; this.which = which; this.key = ''; this.list = []; this.views = [{ zOrder: () => 'top', renderer: () => ({ draw: t => this.draw(t) }) }]; }
+  attached({ chart: c, series: s, requestUpdate: u }) { this.chart = c; this.series = s; this.redraw = u; }
+  detached() { this.chart = null; }
+  paneViews() { return this.views; }
+  updateAllViews() {
+    const { cs, code } = this.get(), n = cs.length;
+    if (!isOn('dvg') || !this.chart || n < 40) { this.list = []; this.key = ''; return; }
+    const key = [code, n, cs[0].time, cs[n - 1].time, cs[n - 2].close, pv('rsi', 'n'), pv('dvg', 'w'), pv('dvg', 'f')].join();
+    if (key === this.key) return;
+    this.key = key;
+    const c = cs.filter(x => !x.fill);
+    this.list = rsiDivs(c, rsi(c.map(x => x.close), pv('rsi', 'n')), pv('dvg', 'w'), pv('dvg', 'f'));
+  }
+  draw(target) {
+    if (!this.list.length || !this.chart) return;
+    const ts = this.chart.timeScale();
+    target.useBitmapCoordinateSpace(({ context: g, bitmapSize: B, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+      const named = {};
+      g.save();
+      g.lineCap = 'round'; g.font = `600 ${Math.round(10.5 * vr)}px system-ui,sans-serif`;
+      for (let k = this.list.length - 1; k >= 0; k--) {
+        const d = this.list[k], x = d.t.map(t => ts.timeToCoordinate(t)), y = d[this.which].map(v => this.series.priceToCoordinate(v));
+        if ([...x, ...y].some(v => v == null) || x[1] < 0 || x[0] * hr > B.width) continue;
+        const off = d.s * (this.which === 'p' ? 5 : 3) * vr, X = x.map(v => v * hr), Y = y.map(v => v * vr + off);
+        g.strokeStyle = g.fillStyle = DVG_C[d.s]; g.lineWidth = 2 * vr;
+        g.beginPath(); g.moveTo(X[0], Y[0]); g.lineTo(X[1], Y[1]); g.stroke();
+        for (const q of [0, 1]) { g.beginPath(); g.arc(X[q], Y[q], 2.6 * vr, 0, 7); g.fill(); }
+        // 이름은 화면에서 가장 최근 것에만(캔들 쪽)
+        if (this.which !== 'p' || named[d.s]) continue;
+        named[d.s] = 1;
+        const s = d.s > 0 ? '상승 다이버전스' : '하락 다이버전스', w = g.measureText(s).width, h = 15 * vr;
+        const lx = Math.max(2 * hr, Math.min(B.width - w - 10 * hr, X[1] - w / 2 - 4 * hr)), ly = Math.max(0, Math.min(B.height - h, d.s > 0 ? Y[1] + 6 * vr : Y[1] - 6 * vr - h));
+        g.fillStyle = 'rgba(14,17,22,.78)'; g.fillRect(lx, ly, w + 8 * hr, h);
+        g.fillStyle = DVG_C[d.s]; g.textBaseline = 'middle'; g.fillText(s, lx + 4 * hr, ly + h / 2 + vr / 2);
+      }
+      g.restore();
+    });
+  }
+}
+const dvgMain = new DivLines(() => ({ cs: state.candles, code: state.market }), 'p');
+candleS.attachPrimitive(dvgMain);
+var dvgR = null, dvgReady = true;
+// 지표 창을 새로 만들면 RSI 선도 새것이라 다시 붙임
+function dvgBind(list, get) {
+  const x = isOn('dvg') && list.find(q => q.id === 'rsi' && q.key === 'r');
+  if (!x) return null;
+  const v = new DivLines(get, 'r'); x.series.attachPrimitive(v); return v;
+}
 // ---------- 여러 차트: 종목마다 차트를 위아래로 쌓아 보기 ----------
 // 시간축과 십자선만 맞추고, 가격축·지표는 차트마다 따로(가격대가 달라도 각자 자동으로 맞춤)
 const M_MAX = 8;
@@ -4121,6 +4194,8 @@ function mCreate(code) {
   const o = { code, el, chart, candleS, volS: null, ind: [], marks: LC.createSeriesMarkers(candleS, []), cs: [], loadedAt: 0, tf: null, timer: null };
   o.vp = new VolProfile(() => ({ cs: o.cs, code }));
   candleS.attachPrimitive(o.vp);
+  o.dvg = new DivLines(() => ({ cs: o.cs, code }), 'p');
+  candleS.attachPrimitive(o.dvg);
   M.charts.set(code, o);
   mBuild(o);
 
@@ -4210,6 +4285,7 @@ function mBuild(o) {
       if (zone) for (const s of zoneSeries(o.chart, pane, lv, sp.fixed)) o.ind.push({ id: d.id, key: ZONE_KEY[d.id], series: s });
     }
   }
+  o.dvg.key = ''; o.dvgR = dvgBind(o.ind, o.dvg.get); o.dvg.redraw?.();
   // 남은 빈 창 정리 후 높이: 아래 창 하나당 카드가 그만큼 길어짐
   while (o.chart.panes().length > pane + 1) o.chart.removePane(o.chart.panes().length - 1);
   o.el.style.setProperty('--msub', pane);
@@ -5494,6 +5570,7 @@ var HELP = {
   vwap: ['지표', 'VWAP(거래량 가중 평균가)', ['오늘 거래된 가격을 거래량까지 따져 평균 낸 값이에요. 오늘 산 사람들의 평균 가격에 가까워요.', '가격이 위에 있으면 오늘 산 사람들이 평균적으로 이익, 아래면 손해인 셈이에요. 매일 오전 9시에 새로 시작해요.']],
   csr: ['지표', 'My Cloud SR', ['빠른·느린 평균선 사이를 구름으로 칠하고, 가격이 구름까지 되돌아왔을 때 롱·숏 신호를 표시해요. 구름이 초록이면 상승, 빨강이면 하락 쪽이에요.', '위에 나오는 거래 수·승률·R은 지금 불러온 봉으로 지나간 신호를 계산한 값이에요. R은 손절 폭의 몇 배를 벌었는지예요. 앞으로도 그럴 거라는 뜻은 아니에요.']],
   vp: ['지표', '매물대(볼륨 프로파일)', ['지금 화면에 보이는 기간에 어느 가격에서 많이 거래됐는지를 오른쪽 가로 막대로 보여 줘요. 막대가 길수록 그 가격에서 거래가 많았던 거예요. 빨강은 오른 봉, 파랑은 내린 봉의 거래량이에요.', '노란 점선은 가장 많이 거래된 가격이에요. 진한 막대는 거래의 약 70%가 몰린 핵심 구간이에요.', '두꺼운 매물대가 지금 가격 위에 있으면 본전에 팔려는 물량이 나올 수 있어 저항, 아래에 있으면 받쳐 주는 지지로 보는 사람이 많아요. 꼭 막히거나 받쳐 주는 건 아니에요.', '차트를 옮기거나 확대하면 보이는 구간으로 다시 계산해요. 봉의 거래량을 저가~고가에 고르게 나눈 어림값이에요.']],
+  dvg: ['지표', 'RSI 다이버전스', ['가격과 RSI가 서로 다른 방향으로 가는 자리예요. 두 저점(고점)을 선으로 이어 보여 줘요.', '연두색 상승 다이버전스: 가격은 더 내려갔는데 RSI 저점은 올라간 경우예요. 내리는 힘이 약해졌다고 봐요. 주황색 하락 다이버전스: 가격은 더 올랐는데 RSI 고점은 낮아진 경우예요. 오르는 힘이 약해졌다고 봐요.', '저점인지는 뒤에 5봉이 더 나와야 알 수 있어서 그만큼 늦게 표시돼요. 대신 한 번 나온 선은 보통 나중에 바뀌지 않아요. RSI 지표를 켜면 RSI 창에도 같은 선이 보여요.', '업비트 원화 코인의 최근 2년 일봉으로 재 보니, 상승 다이버전스 뒤에 산 것과 아무 때나 산 것의 성적이 거의 같았어요. 이것만 보고 사고팔지는 마세요.']],
   vol: ['지표', '거래량', ['그 봉 동안 사고판 코인의 양이에요. 막대가 길수록 많이 거래된 거예요.', '거래량이 많이 붙은 움직임은 참여한 사람이 많다는 뜻이라, 적을 때의 움직임보다 더 눈여겨봐요.']],
   rsi: ['지표', 'RSI', ['최근 오른 힘과 내린 힘을 0~100으로 나타내요. 보통 70 이상을 과매수, 30 이하를 과매도라고 해요.', '과매도는 많이 내렸다는 뜻이지 바닥이라는 뜻은 아니에요. 강하게 내릴 때는 낮은 채로 더 내려가기도 해요.']],
   srsi: ['지표', '스토캐스틱 RSI', ['RSI가 최근 범위에서 위쪽인지 아래쪽인지를 0~100으로 나타내요. RSI보다 훨씬 빨리 움직여요.', '80 위는 과매수, 20 아래는 과매도예요. 하늘색 %K가 주황색 %D를 위로 넘으면 힘이 위로 도는 것으로 봐요.', '빠른 만큼 틀린 신호도 많아서 ①빠름 ②중간 ③느림을 같이 보기도 해요.']],
@@ -5641,7 +5718,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 77';
+$('ver').textContent = '버전 78';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
@@ -5650,5 +5727,5 @@ const openFromNotice = code => { if (code && CODE_RE.test(code)) { select(code);
 navigator.serviceWorker?.addEventListener('message', e => openFromNotice(e.data && e.data.open));
 { const q = new URLSearchParams(location.search).get('open'); if (q) { history.replaceState(null, '', location.pathname + '#chart'); openFromNotice(q); } }
 // 테스트용: 화면 상태 읽기
-window.SUBRO_DEBUG = { vp: vpMain, state, chart, M };
+window.SUBRO_DEBUG = { vp: vpMain, dvg: dvgMain, dvgR: () => dvgR, state, chart, M };
 }
