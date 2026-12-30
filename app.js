@@ -2504,7 +2504,7 @@ function renderExTabs() {
 function renderList() {
   const q = $('q').value.trim().toLowerCase();
   const ex = state.searchEx;
-  $('hint').textContent = M.picking ? '이름을 누르면 여러 차트 화면 맨 아래에 차트가 추가돼요.' : `별을 누르면 '${starFolder().name}' 폴더에 추가·삭제돼요. 이름을 누르면 차트가 열려요.`;
+  $('hint').textContent = M.picking ? '이름을 누르면 여러 차트 화면 맨 아래에 차트가 추가돼요.' : `${folder().look ? 'SUBRO 폴더는 운영자만 바꿀 수 있어요. ' : ''}별을 누르면 '${starFolder().name}' 폴더에 추가·삭제돼요. 이름을 누르면 차트가 열려요.`;
   const rows = Object.values(state.markets)
     .filter(m => m.ex === ex)
     .filter(m => !q || m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q) || m.en.toLowerCase().includes(q) || tagsOf(m.code).some(k => TAG_INFO[k][0].toLowerCase().split('·').includes(q)))
@@ -2541,8 +2541,8 @@ function openSearch() {
   showEx(state.searchEx);
 }
 $('pick').addEventListener('click', () => { state.searchEx = exOf(state.market); openSearch(); });
-$('add').addEventListener('click', openSearch);
-$('add2').addEventListener('click', openSearch);
+$('add').addEventListener('click', () => shrAsk(openSearch));
+$('add2').addEventListener('click', () => shrAsk(openSearch));
 $('exTabs').addEventListener('click', e => {
   const b = e.target.closest('button[data-ex]');
   if (b) showEx(b.dataset.ex);
@@ -3617,6 +3617,16 @@ function shrNote() {
 function shrInfo(msg) {
   $('shrLogin').hidden = !!SHR.key; $('shrOut').hidden = !SHR.key;
   $('shrMsg').textContent = msg || (SHR.key ? '이 기기는 운영자예요. SUBRO 폴더를 바꾸면 모두에게 보여요.' : SHR.ready === false ? '아직 서버에 운영자 비밀번호가 없어요.' : 'SUBRO 폴더를 관리하는 사람만 로그인해요.');
+}
+// 로그인하지 않은 기기에서 SUBRO 폴더를 보며 +를 누르면, 주력으로 들어가기 전에 먼저 알려 줌
+async function shrAsk(go) {
+  if (!folder().look) { go(); return; }
+  const v = await ask({ title: 'SUBRO 폴더는 운영자만 바꿀 수 있어요', text: `이 기기는 운영자로 로그인하지 않았어요. 로그인하면 SUBRO에 바로 넣을 수 있고, 그대로 추가하면 내 '${starFolder().name}' 폴더에 담겨요.`, ok: '내 폴더에', extra: '로그인' });
+  if (v === ASK_EXTRA) shrGoLogin(); else if (v) go();
+}
+function shrGoLogin() {
+  $('settings').click();
+  setTimeout(() => { $('shrLogin').scrollIntoView({ block: 'center' }); $('shrPw').focus(); }, 60);
 }
 async function shrLogin() {
   const pw = $('shrPw').value.trim();
@@ -5256,7 +5266,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 70';
+$('ver').textContent = '버전 71';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
