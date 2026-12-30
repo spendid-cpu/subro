@@ -26,7 +26,6 @@ export const about = (t, sym, names) => names.some(n => t.includes(n)) && (names
 // 언론사가 공개하는 새 글 목록(RSS). q가 있는 곳은 코인 이름으로 찾은 지난 글도 받음. 막히면 그곳만 잠시 쉼
 export const FEEDS = [
   ['블록미디어', 'https://www.blockmedia.co.kr/feed', n => 'https://www.blockmedia.co.kr/?feed=rss2&s=' + encodeURIComponent(n)],
-  ['토큰포스트', 'https://www.tokenpost.kr/rss'],
   ['코인리더스', 'https://www.coinreaders.com/rss/rss_news.php'],
   ['디지털투데이', 'https://www.digitaltoday.co.kr/rss/allArticle.xml'],
   ['코인텔레그래프', 'https://cointelegraph.com/rss'],
@@ -44,7 +43,11 @@ async function once(u, sec, load) {
   box.set(u, e);
   return e.p;
 }
-const feed = (u, s, sec) => once(u, sec, async () => parseRss(await (await get(u, 'application/rss+xml, application/xml, text/xml')).text()).map(x => ({ ...x, s })));
+const feed = (u, s, sec) => once(u, sec, async () => parseRss(await (await get(u, 'application/rss+xml, application/xml, text/xml')).text()).map(x => ({ ...x, s }))).then(l => {
+  // 한국 시각을 GMT로 잘못 적어 보내는 곳이 있음: 새 글이 미래로 나오면 그 피드 전체를 9시간 당김
+  const off = l.some(x => x.at > Date.now() + 900000) ? 9 * 3600e3 : 0;
+  return off ? l.map(x => ({ ...x, at: x.at - off })) : l;
+});
 const notices = () => once('upbit', 180, async () => {
   const j = await (await get('https://api-manager.upbit.com/api/v1/announcements?os=web&page=1&per_page=20&category=all', 'application/json')).json();
   return (j?.data?.notices || []).map(n => ({ t: plain(n.title).slice(0, 200), u: 'https://upbit.com/service_center/notice?id=' + +n.id, at: Date.parse(n.listed_at || n.first_listed_at) || 0 })).filter(n => n.t && n.at);
@@ -58,7 +61,8 @@ export async function news(sym, name) {
   let up = [], all = [];
   rs.forEach((r, i) => { if (r.status === 'rejected') err[jobs[i][0]] = String(r.reason?.message || r.reason).slice(0, 60); else if (i) all = all.concat(r.value); else up = r.value; });
   return {
-    up: uniq(up.filter(n => word(n.t, sym) || names.some(x => n.t.includes(x)))).slice(0, 6),
+    // 'BTC, USDT 마켓' 같은 마켓 이름은 그 코인 소식이 아님
+    up: uniq(up.map(n => ({ ...n, k: n.t.replace(/\([^()]*마켓[^()]*\)/g, '') })).filter(n => word(n.k, sym) || names.some(x => n.k.includes(x))).map(({ k, ...n }) => n)).slice(0, 6),
     news: uniq(all.filter(n => n.at > old && about(n.t, sym, names)).sort((x, y) => y.at - x.at)).slice(0, 12),
     err, n: all.length,
   };
