@@ -7,7 +7,7 @@ const get = async (u, accept) => {
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 export const plain = s => String(s || '').replace(/^\s*<!\[CDATA\[|\]\]>\s*$/g, '').replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, k) => { if (k[0] !== '#') return ENT[k.toLowerCase()] ?? m; const n = /^#x/i.test(k) ? parseInt(k.slice(2), 16) : +k.slice(1); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : ''; }).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 const word = (t, s) => new RegExp(`(^|[^A-Za-z0-9])${s}([^A-Za-z0-9]|$)`).test(t);
-const COIN = /코인|업비트|빗썸|토큰|가상자산|가상화폐|암호화폐|블록체인|거래소|상장|디파이|바이낸스|온체인|알트|크립토/;
+const COIN = /코인|업비트|빗썸|토큰|가상자산|가상화폐|암호화폐|블록체인|거래소|상장|디파이|바이낸스|온체인|알트|크립토|crypto|token|price|rally|surge|altcoin|blockchain/i;
 
 export function parseRss(xml) {
   const out = [];
@@ -23,24 +23,43 @@ export function parseRss(xml) {
 // 이름이 제목에 있는 것만. 영문 기호(RED 등)는 흔한 낱말일 수 있어 코인 관련 말이 같이 있어야 함
 export const about = (t, sym, names) => names.some(n => t.includes(n)) && (names.some(n => n.length > 2 && t.includes(n)) || COIN.test(t)) || (sym.length > 1 && word(t, sym) && COIN.test(t));
 
-let board = null;
-async function notices() {
-  if (board && board.until > Date.now()) return board.rows;
-  const pages = await Promise.allSettled([1, 2, 3].map(async p => (await get(`https://api-manager.upbit.com/api/v1/announcements?os=web&page=${p}&per_page=20&category=all`, 'application/json')).json()));
-  const rows = pages.flatMap(r => (r.status === 'fulfilled' ? r.value?.data?.notices || [] : [])).map(n => ({ t: plain(n.title).slice(0, 200), u: 'https://upbit.com/service_center/notice?id=' + +n.id, at: Date.parse(n.listed_at || n.first_listed_at) || 0 })).filter(n => n.t && n.at);
-  if (!rows.length) throw pages.find(r => r.status === 'rejected')?.reason || new Error('empty');
-  board = { until: Date.now() + 180000, rows };
-  return rows;
+// 언론사가 공개하는 새 글 목록(RSS). q가 있는 곳은 코인 이름으로 찾은 지난 글도 받음. 막히면 그곳만 잠시 쉼
+export const FEEDS = [
+  ['블록미디어', 'https://www.blockmedia.co.kr/feed', n => 'https://www.blockmedia.co.kr/?feed=rss2&s=' + encodeURIComponent(n)],
+  ['토큰포스트', 'https://www.tokenpost.kr/rss'],
+  ['코인리더스', 'https://www.coinreaders.com/rss/rss_news.php'],
+  ['디지털투데이', 'https://www.digitaltoday.co.kr/rss/allArticle.xml'],
+  ['코인텔레그래프', 'https://cointelegraph.com/rss'],
+  ['코인데스크', 'https://www.coindesk.com/arc/outboundfeeds/rss/'],
+  ['디크립트', 'https://decrypt.co/feed'],
+];
+// 같은 주소는 sec초 동안 한 번만 받음. 실패하면 2분 쉬고, 전에 받은 것이 있으면 그것을 씀
+const box = new Map();
+async function once(u, sec, load) {
+  const h = box.get(u), now = Date.now();
+  if (h && h.until > now) { if (h.err && !h.v) throw new Error(h.err); return h.p || h.v; }
+  if (box.size > 200) box.delete(box.keys().next().value);
+  const e = { until: now + 15000, v: h?.v };
+  e.p = load().then(v => { e.v = v; e.p = null; e.until = Date.now() + sec * 1000; return v; }, x => { e.p = null; e.err = String(x?.message || x).slice(0, 60); e.until = Date.now() + 120000; if (e.v) return e.v; throw new Error(e.err); });
+  box.set(u, e);
+  return e.p;
 }
+const feed = (u, s, sec) => once(u, sec, async () => parseRss(await (await get(u, 'application/rss+xml, application/xml, text/xml')).text()).map(x => ({ ...x, s })));
+const notices = () => once('upbit', 180, async () => {
+  const j = await (await get('https://api-manager.upbit.com/api/v1/announcements?os=web&page=1&per_page=20&category=all', 'application/json')).json();
+  return (j?.data?.notices || []).map(n => ({ t: plain(n.title).slice(0, 200), u: 'https://upbit.com/service_center/notice?id=' + +n.id, at: Date.parse(n.listed_at || n.first_listed_at) || 0 })).filter(n => n.t && n.at);
+});
 export async function news(sym, name) {
   const names = [...new Set(name.split(/[()\/]/).map(s => s.trim()).filter(s => s.length > 1 && s !== sym))].slice(0, 3);
-  const q = `(${[...names, sym].map(s => `"${s}"`).join(' OR ')}) (코인 OR 가상자산 OR 업비트) when:14d`;
-  const [a, b] = await Promise.allSettled([notices(), get('https://news.google.com/rss/search?hl=ko&gl=KR&ceid=KR:ko&q=' + encodeURIComponent(q), 'application/rss+xml').then(r => r.text()).then(parseRss)]);
+  const jobs = [['업비트', notices()]];
+  for (const [s, u, q] of FEEDS) { jobs.push([s, feed(u, s, 300)]); if (q && names[0]) jobs.push([s + ' 검색', feed(q(names[0]), s, 900)]); }
+  const rs = await Promise.allSettled(jobs.map(j => j[1])), err = {}, old = Date.now() - 30 * 86400e3;
   const seen = new Set(), uniq = l => l.filter(x => { const k = x.t.replace(/[^가-힣A-Za-z0-9]/g, '').slice(0, 40); return !seen.has(k) && seen.add(k); });
-  const err = r => (r.status === 'rejected' ? String(r.reason?.message || r.reason).slice(0, 60) : '');
+  let up = [], all = [];
+  rs.forEach((r, i) => { if (r.status === 'rejected') err[jobs[i][0]] = String(r.reason?.message || r.reason).slice(0, 60); else if (i) all = all.concat(r.value); else up = r.value; });
   return {
-    up: a.status === 'fulfilled' ? uniq(a.value.filter(n => word(n.t, sym) || names.some(x => n.t.includes(x)))).slice(0, 6) : [],
-    news: b.status === 'fulfilled' ? uniq(b.value.filter(n => about(n.t, sym, names)).sort((x, y) => y.at - x.at)).slice(0, 12) : [],
-    err: { up: err(a), news: err(b) },
+    up: uniq(up.filter(n => word(n.t, sym) || names.some(x => n.t.includes(x)))).slice(0, 6),
+    news: uniq(all.filter(n => n.at > old && about(n.t, sym, names)).sort((x, y) => y.at - x.at)).slice(0, 12),
+    err, n: all.length,
   };
 }

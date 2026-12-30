@@ -67,7 +67,7 @@ export default {
       if (!/^[A-Z0-9]{1,15}$/.test(c) || n.length > 30 || !/^[가-힣A-Za-z0-9 .()\/-]*$/.test(n)) return reply('{"error":"bad coin"}', 400);
       const k = `news|${c}|${n}`, h = memo.get(k);
       if (h && h.until > Date.now()) return reply(h.body, 200, { 'X-Subro-Cache': 'HIT' });
-      const o = await news(c, n), body = JSON.stringify(o), sec = o.err.up || o.err.news ? 60 : 600; // 한쪽이라도 못 받았으면 1분 뒤 다시
+      const o = await news(c, n), body = JSON.stringify(o), sec = 300;
       if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
       memo.set(k, { until: Date.now() + sec * 1000, status: 200, body });
       return reply(body, 200, { 'Cache-Control': 'public, max-age=' + sec, 'X-Subro-Cache': 'MISS' });
