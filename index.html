@@ -184,8 +184,10 @@
   <div class="dlghead"><b id="trkTitle"></b><button class="close" data-trkclose="1">닫기</button></div>
   <div id="trkBody"></div>
 </dialog>
+<div id="pcGrip" class="pcgrip" role="separator" aria-orientation="vertical" aria-label="관심종목 너비 조절" title="끌어서 너비 조절 · 두 번 누르면 처음 크기로" tabindex="0"></div>
 <div id="status" class="status" aria-live="polite" aria-label="실시간 연결 상태"></div>
 <nav class="tabs" aria-label="화면">
+  <span class="brand pcbrand" aria-hidden="true">SUBRO</span>
   <a href="#watch" id="tabWatch">
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-7-4-7 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
     관심종목
@@ -198,6 +200,8 @@
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3" y="13" width="18" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
     여러 차트
   </a>
+  <span class="pckeys">↑↓ 종목 · 1~9 간격 · / 검색</span>
+  <button id="pcFold" class="pcfold" type="button" aria-pressed="false">목록 접기</button>
   <button id="install" class="tabbtn" hidden>
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2"/></svg>
     앱 설치

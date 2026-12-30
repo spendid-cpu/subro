@@ -378,15 +378,18 @@ function ask({ title, text = '', ok = '확인', danger = false, input = null, ex
 }
 
 // ---------- 화면 전환 ----------
+// PC(넓은 화면)에서는 관심종목이 늘 옆에 있고, 본문은 차트나 여러 차트
+const isPcQ = matchMedia('(min-width:1024px)'), isPc = () => isPcQ.matches;
 let lastView = null;
 function route() {
-  const view = location.hash === '#chart' ? 'chart' : location.hash === '#multi' ? 'multi' : 'watch';
+  const view = location.hash === '#chart' ? 'chart' : location.hash === '#multi' ? 'multi' : isPc() ? 'chart' : 'watch';
+  document.body.classList.toggle('pc', isPc());
   // 화면이 바뀌면(휴대폰 뒤로 가기 포함) 열려 있던 창은 닫음
   if (lastView && lastView !== view) document.querySelectorAll('dialog[open]').forEach(d => d.close());
   lastView = view;
   const chart = view === 'chart';
   $('vChart').hidden = !chart;
-  $('vWatch').hidden = view !== 'watch';
+  $('vWatch').hidden = view !== 'watch' && !isPc();
   $('vMulti').hidden = view !== 'multi';
   // 차트·여러 차트 화면에서는 아래 탭을 숨겨 화면을 넓게
   document.body.classList.toggle('on-chart', view !== 'watch');
@@ -510,7 +513,16 @@ $('folders').addEventListener('click', async e => {
 // 폴더 탭: 길게 눌러 끌면 순서 바꾸기, 길게 눌렀다 그대로 떼면 이름 바꾸기
 {
   const box = $('folders'), GAP = 6;
-  const place = () => { TD.el.style.transform = `translateX(${TD.x - TD.x0}px) scale(1.05)`; };
+  const wrapped = () => isPc(); // PC에서는 폴더가 여러 줄로 놓임
+  const place = () => { TD.el.style.transform = `translate(${TD.x - TD.x0}px,${wrapped() ? TD.y - TD.y0 : 0}px) scale(1.05)`; };
+  // 여러 줄일 때: 마우스가 올라간 탭 자리로 옮김. 폭이 달라 자리를 바꾼 뒤에도 같은 탭 위에 있으면 벗어날 때까지 기다림
+  const stepWrap = () => {
+    const el = TD.el, over = [...box.querySelectorAll('[data-fi]')].find(b => { if (b === el) return false; const q = b.getBoundingClientRect(); return TD.x >= q.left && TD.x <= q.right && TD.y >= q.top && TD.y <= q.bottom; });
+    if (!over || over === TD.over) { TD.over = over; return; }
+    const l = el.offsetLeft, t = el.offsetTop, after = el.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING;
+    box.insertBefore(el, after ? over.nextSibling : over);
+    TD.x0 += el.offsetLeft - l; TD.y0 += el.offsetTop - t; TD.over = over; TD.moved = true;
+  };
   // 손가락이 옆 탭의 가운데를 넘으면 자리를 바꿈
   const step = () => {
     const el = TD.el, w = el.offsetWidth, mid = el.offsetLeft + w / 2 + TD.x - TD.x0;
@@ -521,7 +533,7 @@ $('folders').addEventListener('click', async e => {
     TD.moved = true;
     return true;
   };
-  const settle = () => { for (let k = 0; k < 30 && step(); k++); place(); };
+  const settle = () => { if (wrapped()) { stepWrap(); place(); return; } for (let k = 0; k < 30 && step(); k++); place(); };
   // 양 끝에 대고 있으면 옆으로 계속 넘김
   const roll = () => {
     if (TD.mode !== 'drag') return;
@@ -532,7 +544,7 @@ $('folders').addEventListener('click', async e => {
   };
   const start = (el, x, y) => {
     clearTimeout(TD.timer);
-    Object.assign(TD, { el, x, x0: x, y0: y, mode: 'press', moved: false, suppress: false });
+    Object.assign(TD, { el, x, y, over: null, x0: x, y0: y, mode: 'press', moved: false, suppress: false });
     TD.timer = setTimeout(() => {
       if (TD.mode !== 'press' || !el.isConnected) return;
       TD.mode = 'drag'; TD.smax = box.scrollWidth - box.clientWidth;
@@ -546,7 +558,7 @@ $('folders').addEventListener('click', async e => {
     if (TD.mode !== 'drag') return;
     if (ev.cancelable) ev.preventDefault();
     if (Math.abs(x - TD.x) > 0 && Math.abs(x - TD.x0) > 8) TD.dragged = true;
-    TD.x = x; settle();
+    TD.x = x; TD.y = y; settle();
   };
   const end = cancelled => {
     clearTimeout(TD.timer);
@@ -706,6 +718,7 @@ function renderWatch() {
   }
   if (G.li && !G.li.isConnected) G.li = [...$('wl').children].find(x => x.dataset.code === G.li.dataset.code) || null; // 막 누른 줄도 새 줄로 이어 줌
   renderFolders();
+  pcMark();
 }
 
 // 시세가 들어온 줄만 바꿔 깜빡임을 줄임
@@ -2354,7 +2367,7 @@ addEventListener('offline', () => { for (const S of Object.values(sockets)) if (
 let hiddenAt = 0;
 function catchUp(force) {
   loadTickers([...favs(), state.market]);
-  if (location.hash === '#chart' && state.candles.length) { state.view = captureView(chart, state.candles); loadCandles(); }
+  if (!$('vChart').hidden && state.candles.length) { state.view = captureView(chart, state.candles); loadCandles(); }
   if (multiOpen()) mLoadAll(true);
   for (const [name, S] of Object.entries(sockets)) {
     if (!S.url()) continue;
@@ -2388,7 +2401,7 @@ let toastT = null;
 const TOAST_HOME = $('toast').parentElement;
 function showToast(text, ms) {
   // 창(주문 창 등)이 열려 있으면 그 위에 보이도록 창 안으로 옮김
-  const host = [...document.querySelectorAll('dialog[open]')].pop() || ($('vWatch').hidden ? TOAST_HOME : $('vWatch'));
+  const host = [...document.querySelectorAll('dialog[open]')].pop() || ($('vWatch').hidden || (isPc() && !$('vChart').hidden) ? TOAST_HOME : $('vWatch'));
   if ($('toast').parentElement !== host) host.appendChild($('toast'));
   $('toast').textContent = text;
   $('toast').hidden = false;
@@ -2459,7 +2472,8 @@ function select(code) {
   // 가격 축을 손으로 끌어 늘려 두면 자동 맞춤이 꺼지는데, 종목을 바꾸면 다시 켬(이전 종목 가격대에 고정되는 문제)
   resetPriceScales();
   // 차트 화면이 아직 숨겨져 있으면 route()가 보이는 순간 불러옴
-  if (location.hash === '#chart' && !$('vChart').hidden) loadCandles();
+  if (!$('vChart').hidden) loadCandles();
+  pcMark();
   loadTickers([code]);
   resubscribe();
 }
@@ -5180,6 +5194,53 @@ chart.subscribeDblClick(() => { if (!DRAW.tool && DRAW.sel < 0 && viewMoved(char
 setInterval(() => { if (document.visibilityState === 'visible') fitCheck(); }, 300);
 // 아이폰은 위 설정을 무시할 수 있어 화면 확대 동작을 직접 막음
 addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
+// ---------- PC 화면: 왼쪽 큰 차트 + 오른쪽 관심종목이 항상 같이 보임(폭 1024px 이상) ----------
+// 어느 화면인지는 head.js의 isPc()로 판단하고, 모양은 style.css의 body.pc 규칙이 맡음
+{
+  const root = document.documentElement, MIN = 320, base = () => (innerWidth < 1280 ? 340 : 400), clampW = w => Math.round(Math.max(MIN, Math.min(w, Math.min(620, innerWidth * 0.45))));
+  const setW = w => { root.style.setProperty('--side', clampW(w) + 'px'); return clampW(w); };
+  let w = setW(+store.get('pcSide', '0') || base());
+  const g = $('pcGrip');
+  g.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    e.preventDefault(); g.setPointerCapture(e.pointerId); g.classList.add('on');
+    const mv = ev => { w = setW(innerWidth - ev.clientX); };
+    const up = () => { g.removeEventListener('pointermove', mv); g.classList.remove('on'); store.set('pcSide', String(w)); };
+    g.addEventListener('pointermove', mv); g.addEventListener('pointerup', up, { once: true }); g.addEventListener('pointercancel', up, { once: true });
+  });
+  g.addEventListener('dblclick', () => { w = setW(base()); store.del('pcSide'); });
+  g.addEventListener('keydown', e => { const d = e.key === 'ArrowLeft' ? 20 : e.key === 'ArrowRight' ? -20 : 0; if (d) { e.preventDefault(); e.stopPropagation(); w = setW(w + d); store.set('pcSide', String(w)); } });
+  addEventListener('resize', () => setW(+store.get('pcSide', '0') || base()));
+  // 목록 접기: 차트를 넓게
+  const fold = on => { document.body.classList.toggle('noside', on); $('pcFold').setAttribute('aria-pressed', String(on)); $('pcFold').textContent = on ? '목록 펼치기' : '목록 접기'; };
+  fold(store.get('pcFold', '') === '1');
+  $('pcFold').addEventListener('click', () => { const on = !document.body.classList.contains('noside'); fold(on); store.set('pcFold', on ? '1' : ''); });
+  isPcQ.addEventListener('change', () => { route(); renderWatch(); });
+}
+// 지금 차트에 떠 있는 종목을 목록에서 표시
+function pcMark(scroll) {
+  for (const li of $('wl').children) {
+    const on = isPc() && li.dataset.code === state.market;
+    li.classList.toggle('cur', on);
+    if (on && scroll) li.scrollIntoView({ block: 'nearest' });
+  }
+}
+// 단축키: ↑↓ 종목, 1~9 간격, / 검색. 글자를 쓰는 중이거나 창이 열려 있으면 쉼
+document.addEventListener('keydown', e => {
+  if (!isPc() || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || document.querySelector('dialog[open]') || e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (e.key === '/') { e.preventDefault(); state.searchEx = exOf(state.market); openSearch(); return; }
+  if (/^[1-9]$/.test(e.key)) {
+    const b = [...$(multiOpen() ? 'mtf' : 'tf').querySelectorAll('button[data-tf]')][+e.key - 1];
+    if (b) b.click();
+    return;
+  }
+  if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || multiOpen() || state.editing) return;
+  const L = sortedFavs();
+  if (!L.length) return;
+  e.preventDefault();
+  const i = L.indexOf(state.market), n = i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1);
+  if (L[n]) { select(L[n]); pcMark(true); }
+});
 // ---------- 시작 ----------
 renderTF();
 buildIndicators();
@@ -5195,7 +5256,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 69';
+$('ver').textContent = '버전 70';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
