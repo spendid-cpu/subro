@@ -792,3 +792,6 @@ body.pc .mcg{grid-template-columns:repeat(3,minmax(0,1fr))}
 .stats .qm{display:inline-flex;font-size:10px;color:#9aa5b6}
 .bd.back{background:rgba(61,214,255,.16);color:#6fe0ff;box-shadow:inset 0 0 0 1px rgba(61,214,255,.45)}
 .plbk{color:var(--mut);font-size:12.5px}
+.namebtn{position:absolute;top:55px;left:0;width:26px;padding:0;justify-content:center;font-size:10px;color:var(--ink)}
+.namebtn[aria-pressed=false]{color:var(--mut);text-decoration:line-through}
+.namebtn[hidden]{display:none}

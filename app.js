@@ -1545,7 +1545,7 @@ function buildIndicators() {
     for (const [key, o] of Object.entries(sp.lines)) {
       if (d.id === 'csr' && CSR_KEY_OPT[key] && !csrOpt(CSR_KEY_OPT[key])) continue;
       const s = chart.addSeries(LC.LineSeries, {
-        color: o.color, lineWidth: o.lineWidth || 1, lineStyle: o.lineStyle || 0, title: o.title || '',
+        color: o.color, lineWidth: o.lineWidth || 1, lineStyle: o.lineStyle || 0, title: (nameOn() && o.title) || '',
         lineVisible: !o.dots, pointMarkersVisible: !!o.dots, pointMarkersRadius: 1.6, lineType: o.steps ? 1 : 0,
         priceLineVisible: false, lastValueVisible: !!o.lastValueVisible, crosshairMarkerVisible: false,
         ...(sp.fixed ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: sp.fixed[0], maxValue: sp.fixed[1] } }) } : {}),
@@ -1790,7 +1790,21 @@ function paneIdOf(i) {
 }
 chart.applyOptions({ layout: { panes: { enableResize: false } } });
 const gripBox = $('chart').parentElement;
+// 아래 창 지표 이름(과 오른쪽 %K·MACD 같은 이름)을 숨기면 선이 안 가려짐. 숫자는 오른쪽 축에 그대로
+function nameOn() { return store.get('paneName', '1') !== '0'; }
+function nameSync() {
+  const on = nameOn(), b = $('nameBtn');
+  b.setAttribute('aria-pressed', String(on));
+  b.setAttribute('aria-label', on ? '아래 창 지표 이름 숨기기' : '아래 창 지표 이름 보이기'); b.title = b.getAttribute('aria-label');
+  b.hidden = !IND.some(d => d.on && d.pane === 'sub');
+}
+$('nameBtn').addEventListener('click', () => {
+  store.set('paneName', nameOn() ? '0' : '1');
+  for (const x of indSeries) { const t = SPEC[x.id].lines[x.key]?.title; if (t) x.series.applyOptions({ title: nameOn() ? t : '' }); }
+  placeGrips();
+});
 function placeGrips() {
+  nameSync();
   gripBox.querySelectorAll('.pgrip,.plabel').forEach(g => g.remove());
   const panes = chart.panes();
   let y = $('chart').offsetTop;
@@ -1799,7 +1813,7 @@ function placeGrips() {
   panes.forEach((pn, i) => {
     if (i > 0) {
       const id = paneIdOf(i), txt = paneLabel(id);
-      if (txt) {
+      if (txt && nameOn()) {
         const l = document.createElement('div');
         l.className = 'plabel'; l.dataset.id = id; l.style.top = (ly + 3) + 'px'; l.style.left = ($('chart').offsetLeft + 6) + 'px';
         l.innerHTML = `${esc(txt)} ${qm(id)}<em class="ztag"></em>`;
@@ -5718,7 +5732,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 78';
+$('ver').textContent = '버전 79';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
