@@ -1145,6 +1145,38 @@ function supertrend(cs, n = 10, f = 3) {
 }
 const ST_UP = '#2ecc71', ST_DN = '#ff4fd8';
 const stMarks = (data, cs) => (data.st ? data.st.marks.map(({ i, t }) => (t === 'L' ? { time: cs[i].time, position: 'belowBar', color: ST_UP, shape: 'arrowUp', size: 0.8 } : { time: cs[i].time, position: 'aboveBar', color: ST_DN, shape: 'arrowDown', size: 0.8 })) : []);
+// 스퀴즈 모멘텀: 볼린저밴드가 켈트너채널 안으로 들어가면 '눌림'(변동이 줄어든 상태), 막대는 가격이 최근 중심에서 벗어난 힘(선형회귀)
+function squeeze(cs, n = 20, bk = 2, kk = 1.5) {
+  const N = cs.length, a = cs.map(c => c.close), bb = bollinger(a, n, bk), tr = sma(cs.map((_, i) => trOf(cs, i)), n);
+  const src = new Array(N).fill(null), mom = new Array(N).fill(null), zero = new Array(N).fill(null), sq = new Array(N).fill(false);
+  const xm = (n - 1) / 2, sxx = n * (n * n - 1) / 12;
+  for (let i = n - 1; i < N; i++) {
+    let hi = -Infinity, lo = Infinity;
+    for (let k = i - n + 1; k <= i; k++) { if (cs[k].high > hi) hi = cs[k].high; if (cs[k].low < lo) lo = cs[k].low; }
+    src[i] = a[i] - ((hi + lo) / 2 + bb.mid[i]) / 2;
+    sq[i] = bb.up[i] < bb.mid[i] + kk * tr[i] && bb.lo[i] > bb.mid[i] - kk * tr[i];
+    if (i < 2 * n - 2) continue;
+    let sy = 0, sxy = 0;
+    for (let k = 0; k < n; k++) { const y = src[i - n + 1 + k]; sy += y; sxy += (k - xm) * y; }
+    mom[i] = sy / n + (sxy / sxx) * xm;
+    zero[i] = 0;
+  }
+  return { mom, zero, sq };
+}
+// 막대: 힘이 커지는 중이면 진하게, 줄어드는 중이면 흐리게 / 가운데 띠: 눌림이면 주황, 아니면 회색
+const sqzHue = (d, key, i) => {
+  if (key === 'zero') return d.sq[i] ? '#ffb020' : '#5b6474';
+  const v = d.mom[i], p = i && d.mom[i - 1] != null ? d.mom[i - 1] : v, grow = Math.abs(v) >= Math.abs(p);
+  return v >= 0 ? (grow ? 'rgba(240,69,79,.9)' : 'rgba(240,69,79,.4)') : (grow ? 'rgba(61,127,255,.9)' : 'rgba(61,127,255,.4)');
+};
+// 눌림이 몇 봉째인지(이름 옆 표시)
+function sqzState(d) {
+  let i = d.sq.length - 1, n = 0;
+  if (i < 0) return '';
+  if (!d.sq[i]) return i && d.sq[i - 1] ? '방금 풀림' : '';
+  while (i >= 0 && d.sq[i]) { n++; i--; }
+  return `눌림 ${n}봉째`;
+}
 function atr(cs, n = 14) { return wilder(cs.map((_, i) => trOf(cs, i)), n); }
 // DMI(+DI, -DI)와 ADX(14)
 function dmi(cs, n = 14) {
@@ -1297,6 +1329,7 @@ const IND = [
   { id: 'srsi3', name: '스토캐스틱 RSI ③ 느림', desc: '', pane: 'sub', on: false },
   { id: 'stoch', name: '스토캐스틱 슬로우', desc: '14, 3, 3 · 기준선 80/20', pane: 'sub', on: false },
   { id: 'macd', name: 'MACD', desc: '12, 26, 9', pane: 'sub', on: true },
+  { id: 'sqz',  name: '스퀴즈 모멘텀', desc: '', pane: 'sub', on: true },
   { id: 'dmi',  name: 'DMI / ADX', desc: '14 · +DI, -DI, ADX', pane: 'sub', on: false },
   { id: 'cci',  name: 'CCI', desc: '20 · 기준선 +100/-100', pane: 'sub', on: false },
   { id: 'willr', name: '윌리엄스 %R', desc: '14 · 기준선 -20/-80', pane: 'sub', on: false },
@@ -1329,6 +1362,7 @@ const IP = {
   srsi2: [['k', '%K', 6, 1, 50, 1], ['d', '%D', 6, 1, 50, 1], ['r', 'RSI 기간', 10, 2, 200, 1], ['s', '스토캐스틱 기간', 10, 2, 200, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
   srsi3: [['k', '%K', 12, 1, 50, 1], ['d', '%D', 12, 1, 50, 1], ['r', 'RSI 기간', 20, 2, 300, 1], ['s', '스토캐스틱 기간', 20, 2, 300, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
   stoch: [['n', '기간', 14, 2, 200, 1], ['k', '%K', 3, 1, 50, 1], ['d', '%D', 3, 1, 50, 1], ['hi', '위 기준선', 80, 50, 100, 1], ['lo', '아래 기준선', 20, 0, 50, 1]],
+  sqz:   [['n', '기간', 20, 5, 200, 1], ['b', '볼린저 배수', 2, 0.5, 5, 0.1], ['k', '켈트너 배수', 1.5, 0.5, 5, 0.1]],
   macd:  [['f', '빠른선', 12, 1, 200, 1], ['s', '느린선', 26, 2, 400, 1], ['g', '시그널', 9, 1, 100, 1]],
   dmi:   [['n', '기간', 14, 2, 200, 1], ['lv', 'ADX 기준선', 25, 0, 100, 1]],
   cci:   [['n', '기간', 20, 2, 200, 1], ['hi', '위 기준선', 100, 0, 400, 10], ['lo', '아래 기준선', -100, -400, 0, 10]],
@@ -1355,6 +1389,7 @@ function barsNeeded() {
   add(q('ichi', 'c', 'b', 's', 'd'), (c, b, s, d) => Math.max(c, b, s) + d + W);
   for (const id of ['rsi', 'atr', 'dmi', 'st']) add(q(id, 'n'), n => n * 6 + W);
   for (const id of ['srsi', 'srsi2', 'srsi3']) add(q(id, 'r', 's', 'k', 'd'), (r, s, k, d) => r * 6 + s + k + d + W);
+  add(q('sqz', 'n'), n => n * 2 + W);
   add(q('stoch', 'n', 'k', 'd'), (n, k, d) => n + k + d + W);
   add(q('macd', 'f', 's', 'g'), (f, s, g) => Math.max(f, s) * 3 + g * 3 + W);
   for (const id of ['cci', 'willr', 'mfi']) add(q(id, 'n'), n => n + W);
@@ -1372,7 +1407,7 @@ function setPv(id, k, v) {
 }
 const lv2 = id => [pv(id, 'hi'), pv(id, 'lo')];
 // 지표 목록에 보여 줄 설명(지금 수치 반영)
-const IND_TAIL = { ichi: '전환·기준·선행·후행', st: '초록 상승 · 분홍 하락 · 화살표는 방향이 바뀐 봉', psar: '점', rsi: '', srsi: '', stoch: '', dmi: '+DI, -DI, ADX', atr: '평균 변동폭', mfi: '거래량 반영 RSI' };
+const IND_TAIL = { sqz: '가운데 띠가 주황이면 눌림(큰 움직임 전 조용한 구간), 막대는 힘의 방향', ichi: '전환·기준·선행·후행', st: '초록 상승 · 분홍 하락 · 화살표는 방향이 바뀐 봉', psar: '점', rsi: '', srsi: '', stoch: '', dmi: '+DI, -DI, ADX', atr: '평균 변동폭', mfi: '거래량 반영 RSI' };
 function descOf(d) {
   const ps = IP[d.id];
   if (!ps) return d.desc;
@@ -1419,6 +1454,8 @@ const SPEC = {
   mfi:  { calc: (a, cs) => ({ v: mfi(cs, pv('mfi', 'n')) }), lines: { v: { color: '#4dd4ac', title: 'MFI', lastValueVisible: true } }, levels: () => lv2('mfi'), fixed: [0, 100] },
   atr:  { calc: (a, cs) => ({ v: atr(cs, pv('atr', 'n')) }), lines: { v: { color: '#ff8a3d', title: 'ATR', lastValueVisible: true } }, fmt: v => fmt(v, pdec(state.market, v)) },
   obv:  { calc: (a, cs) => ({ v: obv(cs) }), lines: { v: { color: '#3dd6ff', title: 'OBV', lastValueVisible: true } }, fmt: compact, own: true },
+  sqz:  { calc: (a, cs) => squeeze(cs, pv('sqz', 'n'), pv('sqz', 'b'), pv('sqz', 'k')), hist: 'mom', hue: sqzHue,
+          lines: { zero: { color: '#5b6474', lineWidth: 3 } } },
   macd: { calc: a => macd(a, pv('macd', 'f'), pv('macd', 's'), pv('macd', 'g')),
           hist: 'hist',
           lines: { line: { color: C.macd, title: 'MACD', lastValueVisible: true }, signal: { color: C.sig, title: 'Signal', lastValueVisible: true } } },
@@ -1545,7 +1582,8 @@ function indData() {
   }
   return out;
 }
-function point(c, v, kind) {
+function point(c, v, kind, hue) {
+  if (hue) return { time: c.time, value: v, color: hue };
   if (kind === 'hist') return { time: c.time, value: v, color: v >= 0 ? 'rgba(240,69,79,.6)' : 'rgba(61,127,255,.6)' };
   return { time: c.time, value: v };
 }
@@ -1571,6 +1609,9 @@ function openOnly(arr) {
 }
 function drawAll() {
   state.drawnN = state.candles.length;
+  // 간격·종목이 바뀌거나 앞쪽에 봉이 붙을 때 예전 지표 점이 남아 있으면 차트 라이브러리가 그리다 오류를 내서 먼저 비움(여러 차트와 같음)
+  const t0 = state.candles[0]?.time;
+  if (state.drawnT0 !== t0) { for (const x of indSeries) x.series.setData([]); if (volS) volS.setData([]); state.drawnT0 = t0; }
   candleS.setData(state.candles);
   if (volS) volS.setData(state.candles.map(volBar));
   const data = indData();
@@ -1580,7 +1621,7 @@ function drawAll() {
     if (x.id === 'csr' && (x.key === 'stp' || x.key === 'tgt')) arr = openOnly(arr);
     const pts = [];
     if (x.breaks) pts.push(...gapLine(arr));
-    else state.candles.forEach((c, i) => { if (arr[i] != null) pts.push(point(c, arr[i], x.kind)); });
+    else state.candles.forEach((c, i) => { if (arr[i] != null) pts.push(point(c, arr[i], x.kind, SPEC[x.id].hue?.(data[x.id], x.key, i))); });
     x.series.setData(pts);
   }
   setMarks(data);
@@ -1617,7 +1658,7 @@ function liveDraw() {
     // 후행스팬은 뒤로 밀려 있어 마지막 봉이 아니라 그 자리(이동 봉 수만큼 앞)를 고침
     if (x.id === 'ichi' && x.key === 'lag') { const j = i - (pv('ichi', 'd') - 1); if (j >= 0) x.series.update(point(state.candles[j], c.close, x.kind)); continue; }
     const v = data[x.id][x.key][i];
-    if (v != null) x.series.update(point(c, v, x.kind));
+    if (v != null) x.series.update(point(c, v, x.kind, SPEC[x.id].hue?.(data[x.id], x.key, i)));
     else if (x.breaks) { const prev = data[x.id][x.key].slice(0, i).reverse().find(y => y != null); if (prev != null) x.series.update({ time: c.time, value: prev, color: 'transparent' }); }
   }
   state.lastInd = data;
@@ -1811,7 +1852,7 @@ gripBox.addEventListener('dblclick', e => {
   setTimeout(placeGrips, 0);
 });
 
-const PANE_NAME = { rsi: 'RSI', srsi: 'Stoch RSI', srsi2: 'Stoch RSI', srsi3: 'Stoch RSI', stoch: 'Stoch', macd: 'MACD', dmi: 'DMI', cci: 'CCI', willr: '%R', mfi: 'MFI', atr: 'ATR', obv: 'OBV' };
+const PANE_NAME = { rsi: 'RSI', srsi: 'Stoch RSI', srsi2: 'Stoch RSI', srsi3: 'Stoch RSI', stoch: 'Stoch', macd: 'MACD', sqz: '스퀴즈', dmi: 'DMI', cci: 'CCI', willr: '%R', mfi: 'MFI', atr: 'ATR', obv: 'OBV' };
 const PANE_TAG = { srsi: '빠름', srsi2: '중간', srsi3: '느림' };
 function paneLabel(id) {
   if (!PANE_NAME[id]) return '';
@@ -1842,6 +1883,7 @@ function zoneTags(data = state.lastInd) {
   for (const l of gripBox.querySelectorAll('.plabel')) {
     const id = l.dataset.id, k = ZONE_KEY[id], t = l.querySelector('.ztag');
     if (!t) continue;
+    if (id === 'sqz') { t.textContent = data.sqz ? sqzState(data.sqz) : ''; t.className = 'ztag sqz'; continue; }
     const arr = k && data[id] && data[id][k], v = arr ? arr[arr.length - 1] : null;
     const lv = k && typeof SPEC[id].levels === 'function' ? SPEC[id].levels() : null;
     let s = '', c = '';
@@ -4066,6 +4108,7 @@ function mBuild(o) {
     for (const [key, ln] of Object.entries(sp.lines)) {
       const s = o.chart.addSeries(LC.LineSeries, {
         color: ln.color, lineWidth: ln.lineWidth || 1, lineStyle: ln.lineStyle || 0,
+        lineVisible: !ln.dots, pointMarkersVisible: !!ln.dots, pointMarkersRadius: 1.6,
         priceLineVisible: false, lastValueVisible: !!ln.lastValueVisible, crosshairMarkerVisible: false,
         ...(sp.fixed ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: sp.fixed[0], maxValue: sp.fixed[1] } }) } : {}),
         priceFormat: { type: 'custom', formatter: sp.own ? sp.fmt : v => fmtP(o.code, v), minMove: 1e-8 },
@@ -4099,14 +4142,14 @@ function mDraw(o) {
   const data = {};
   for (const d of IND) if (d.on && SPEC[d.id]) { try { data[d.id] = SPEC[d.id].calc(cs.map(c => c.close), cs); } catch { data[d.id] = {}; } }
   for (const x of o.ind) {
+    const hueF = SPEC[x.id].hue, hue = (i, v) => (hueF ? { color: hueF(data[x.id], x.key, i) } : x.hist ? { color: v >= 0 ? 'rgba(240,69,79,.6)' : 'rgba(61,127,255,.6)' } : {});
     const arr = data[x.id]?.[x.key] || [];
     if (live && !x.breaks) {
       const j = cs.length - (x.key === 'lag' ? pv('ichi', 'd') : 1), v = arr[j];
-      if (v != null) x.series.update(x.hist ? { time: cs[j].time, value: v, color: v >= 0 ? 'rgba(240,69,79,.6)' : 'rgba(61,127,255,.6)' } : { time: cs[j].time, value: v });
+      if (v != null) x.series.update({ time: cs[j].time, value: v, ...hue(j, v) });
       continue;
     }
-    if (x.hist) { x.series.setData(cs.flatMap((c, i) => (arr[i] == null ? [] : [{ time: c.time, value: arr[i], color: arr[i] >= 0 ? 'rgba(240,69,79,.6)' : 'rgba(61,127,255,.6)' }]))); continue; }
-    x.series.setData(x.breaks ? gapLine(arr, cs) : cs.flatMap((c, i) => (arr[i] == null ? [] : [{ time: c.time, value: arr[i] }])));
+    x.series.setData(x.breaks ? gapLine(arr, cs) : cs.flatMap((c, i) => (arr[i] == null ? [] : [{ time: c.time, value: arr[i], ...hue(i, arr[i]) }])));
   }
   o.marks.setMarkers([...stMarks(data, cs), ...(data.csr ? data.csr.marks.filter(m => m.t === 'L' || m.t === 'S').map(({ i, t }) => (t === 'L'
     ? { time: cs[i].time, position: 'belowBar', color: '#7cfc00', shape: 'arrowUp', size: 1.1 }
@@ -5366,7 +5409,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 73';
+$('ver').textContent = '버전 74';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

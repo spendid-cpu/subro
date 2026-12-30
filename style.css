@@ -758,3 +758,5 @@ body.pc .wl.sorting,body.pc .wl.sorting *{cursor:grabbing!important}
 .mcard.mdrag{z-index:5;background:var(--bg);box-shadow:0 10px 30px rgba(0,0,0,.6);outline:2px solid var(--acc);outline-offset:-2px;opacity:.92}
 .mlist.sorting{scroll-behavior:auto}
 @media (pointer:fine){.mhead,.mhead .mname{cursor:grab}.mlist.sorting *{cursor:grabbing!important}}
+.plabel .ztag.sqz{font-size:10.5px;color:#ffb020}
+.plabel .ztag.sqz::before{content:none}
