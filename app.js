@@ -3376,6 +3376,9 @@ function dvfWhy(b, p, v) {
   const d = Math.round((utcDay() - q.e) / 86400e3), md = t => { const x = new Date(t); return `${x.getUTCMonth() + 1}/${x.getUTCDate()}`; };
   const x = b.x.slice(-20), base = x.length ? x.reduce((s, y) => s + y[1], 0) / x.length : 0, k = base ? v / base : 0, up = p / q.p[1] - 1;
   const out = [[`다이버전스 ${d > 1 ? d + '일 전' : d ? '어제' : '오늘'} 확정`, 'hold'], [`두 번째 저점보다 +${(up * 100).toFixed(0)}%`, up >= 0.2 ? 'short' : 'low']];
+  // 다이버전스가 나왔는데도 아직 바닥권: 2년 기록에서 성적이 더 낫지 않아 조심 표시로만 씀
+  const now = rsi([...b.c, p], 14).pop();
+  if (now != null && now <= LOW_RSI) out.splice(1, 0, [`아직 과매도 RSI ${now.toFixed(1)}`, 'short']);
   if (k >= 2) out.push([`오늘 거래 ${k >= 10 ? Math.round(k) : k.toFixed(1)}배`, 'vol']);
   out.push([`RSI ${q.r[0].toFixed(1)} → ${q.r[1].toFixed(1)}`, 'fsup'], [`${md(q.t[0])}·${md(q.t[1])} 저점 연결`, 'fsup']);
   if (v < LOW_MIN) out.push(['거래 적음', 'fsup']);
@@ -5683,6 +5686,7 @@ var HELP = {
   bmine: ['뱃지', '내 +○% · 평단', ['평단은 내가 산 평균 가격이에요. ‘평단’에 적어 둔 가격으로 계산한 내 수익률이 뱃지로 떠요. 수수료는 넣지 않았어요.'], /^내 /],
   bdump: ['과매도·추세 폴더', '거래 ○배 급락', ['최근 5일 안에 거래대금이 평소(앞 20일 평균)의 2배를 넘으면서 하루에 5% 넘게 내린 날이 있었다는 뜻이에요.', '많이 던져진 흔적일 뿐이고, 지난 기록에서 이런 코인이 더 잘 오르지는 않았어요.'], /급락/],
   bdvf: ['과매도·추세 폴더', '상승 다이버전스 폴더', ['일봉에서 가격 저점은 더 내려갔는데 RSI 저점은 올라간 코인이에요. 확정된 지 14일이 지나거나 두 번째 저점 아래로 내려가면 빠져요.', '‘두 번째 저점보다 +○%’가 크면 이미 많이 오른 거예요. ‘오늘 거래 ○배’는 최근 20일 평균과 비교한 24시간 거래대금이에요. ‘거래 늘어난 것만’을 누르면 2배 이상인 코인만 많이 늘어난 순서로 보여요. ‘거래 적음’은 하루 10억 원이 안 되는 코인이라 사고팔기 어렵고 크게 출렁일 수 있어요.'], /^(다이버전스 |두 번째 저점|오늘 거래|거래 적음|RSI \d+\.\d → |\d+\/\d+·\d+\/\d+ 저점)/],
+  bstill: ['과매도·추세 폴더', '아직 과매도', ['상승 다이버전스가 나왔는데도 지금 일봉 RSI가 35 이하인 코인이에요. 반등하지 못하고 다시 밀리는 중일 수 있어 조심하라는 표시예요.', '지난 2년 기록에서 이런 코인이 14일 뒤 오른 경우는 27%로, 전체 코인(34%)보다 낫지 않았어요. 다만 기록이 190번뿐이라 참고만 하세요.'], /^아직 과매도/],
   brsid: ['과매도·추세 폴더', '일봉 RSI', ['하루짜리 봉으로 계산한 RSI예요. 어제 마감 값과 비교해 오르는 중인지 내려가는 중인지도 보여요. 과매도 관찰 폴더는 35 이하를 모아요.'], /^일봉 RSI/],
   bbot: ['과매도·추세 폴더', '바닥권 ○일째', ['일봉 RSI가 35 이하로 내려온 지 며칠째인지예요. 가격이 바닥이라는 뜻은 아니에요.'], /^바닥권/],
   b60: ['과매도·추세 폴더', '60일 최저 · 60일 저점보다', ['지난 60일 가장 낮은 종가와 지금 가격을 비교한 거예요. ‘60일 최저’면 그보다 더 내려온 상태예요.'], /^60일/],
@@ -5793,7 +5797,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 81';
+$('ver').textContent = '버전 82';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
