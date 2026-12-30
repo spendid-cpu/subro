@@ -5264,7 +5264,7 @@ function notify(title, body, code, tag) {
   showToast('🔔 ' + title, 6000);
   try { navigator.vibrate && navigator.vibrate([180, 80, 180]); } catch {}
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  const opts = { body, tag: tag || 'subro-' + (code || 'x') + '-' + Date.now(), icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { code } };
+  const opts = { body, tag: tag || 'subro-' + (code || 'x') + '-' + Date.now(), icon: 'icons/neon-192.png', badge: 'icons/neon-badge-96.png', data: { code } };
   navigator.serviceWorker?.getRegistration().then(r => (r ? r.showNotification(title, opts) : new Notification(title, opts))).catch(() => { try { new Notification(title, opts); } catch {} });
 }
 function askNotify() {
@@ -6004,7 +6004,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 87';
+$('ver').textContent = '버전 89';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
