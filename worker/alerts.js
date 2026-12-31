@@ -1,10 +1,12 @@
 // 앱이 꺼져 있어도 오는 가격 알림(웹 푸시)
 // - 알림이 하나라도 있으면 20초마다 가격을 확인하고, 닿으면 휴대폰으로 푸시를 보냄. 없으면 아무 일도 하지 않음
 // - 푸시 서명 키는 처음 쓸 때 스스로 만들어 이 저장소(Durable Object) 안에만 보관. 따로 넣을 비밀값이 없음
-// - 저장하는 것: 푸시 받을 주소(브라우저가 만든 임의의 주소)와 알림 가격뿐. 이름·이메일·계좌 정보는 받지 않음
+// - 겹친 지지·저항 알림을 켠 기기는 지켜볼 코인 목록도 받음. 자리는 서버가 매일 일봉으로 직접 계산
+// - 저장하는 것: 푸시 받을 주소(브라우저가 만든 임의의 주소)와 알림 가격, 지켜볼 코인뿐. 이름·이메일·계좌 정보는 받지 않음
 import { DurableObject } from 'cloudflare:workers';
+import { overlapLevels, arrivals } from './levels.js';
 
-const EVERY = 20000, MAX_DEV = 300, MAX_AL = 50, MAX_BODY = 16000, TTL = 3600;
+const EVERY = 20000, MAX_DEV = 300, MAX_AL = 50, MAX_LV = 50, MAX_BODY = 16000, TTL = 3600;
 const CODE = /^(KRW-[A-Z0-9]{1,15}|BN:[A-Z0-9]{2,20}USDT)$/;
 // 푸시 회사 주소만 허용(아무 주소로나 요청을 보내게 하지 못하도록)
 const PUSH_HOST = /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)$/;
@@ -53,6 +55,8 @@ export class AlertHub extends DurableObject {
       CREATE TABLE IF NOT EXISTS dev (id TEXT PRIMARY KEY, ep TEXT, p256dh TEXT, auth TEXT, at INTEGER, test INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS al (dev TEXT, code TEXT, price REAL, side INTEGER, PRIMARY KEY (dev, code, price));
       CREATE TABLE IF NOT EXISTS fired (dev TEXT, code TEXT, price REAL, at INTEGER);`);
+    try { this.sql.exec('ALTER TABLE dev ADD COLUMN lv TEXT'); } catch {} // 이미 있으면 그대로
+    try { this.lv = JSON.parse(this.meta('lv')) || {}; } catch { this.lv = {}; } // 코인 → { day, atr, l, st, px }
   }
   one(q, ...a) { return this.sql.exec(q, ...a).toArray()[0]; }
   meta(k) { return this.one('SELECT v FROM meta WHERE k = ?', k)?.v; }
@@ -92,7 +96,7 @@ export class AlertHub extends DurableObject {
     return 'fail';
   }
   async arm() {
-    const has = this.one('SELECT 1 AS x FROM al LIMIT 1'), at = await this.ctx.storage.getAlarm();
+    const has = this.one('SELECT 1 AS x FROM al UNION ALL SELECT 1 FROM dev WHERE lv IS NOT NULL LIMIT 1'), at = await this.ctx.storage.getAlarm();
     if (has && at == null) await this.ctx.storage.setAlarm(Date.now() + 1000);
     if (!has && at != null) await this.ctx.storage.deleteAlarm();
   }
@@ -124,7 +128,7 @@ export class AlertHub extends DurableObject {
     for (const a of Array.isArray(o.alerts) ? o.alerts.slice(0, MAX_AL) : []) if (a && CODE.test(a.c) && typeof a.p === 'number' && a.p > 0 && Number.isFinite(a.p)) want.set(a.c + '|' + a.p, { c: a.c, p: a.p, s: a.s === 1 || a.s === -1 ? a.s : 0 });
     if (!had && this.one('SELECT COUNT(*) AS n FROM dev').n >= MAX_DEV) {
       // 자리가 모자라면 알림 없이 가장 오래된 기기를 지움
-      const old = this.one('SELECT id FROM dev WHERE id NOT IN (SELECT dev FROM al) ORDER BY at LIMIT 1');
+      const old = this.one('SELECT id FROM dev WHERE id NOT IN (SELECT dev FROM al) AND lv IS NULL ORDER BY at LIMIT 1');
       if (!old) return J({ error: 'full' }, 503);
       this.drop(old.id);
     }
@@ -136,8 +140,13 @@ export class AlertHub extends DurableObject {
     for (const r of this.sql.exec('SELECT code, price FROM al WHERE dev = ?', id).toArray()) if (!want.has(r.code + '|' + r.price)) this.sql.exec('DELETE FROM al WHERE dev = ? AND code = ? AND price = ?', id, r.code, r.price);
     // 이미 지켜보던 알림의 방향은 그대로 둠
     for (const a of want.values()) this.sql.exec('INSERT INTO al (dev, code, price, side) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', id, a.c, a.p, a.s);
+    // 겹친 지지·저항을 지켜볼 코인(예전 앱은 보내지 않으므로 그때는 그대로 둠)
+    if (Array.isArray(o.lv)) {
+      const l = [...new Set(o.lv.filter(c => typeof c === 'string' && c.startsWith('KRW-') && CODE.test(c)))].slice(0, MAX_LV);
+      this.sql.exec('UPDATE dev SET lv = ? WHERE id = ?', l.length ? JSON.stringify(l) : null, id);
+    }
     await this.arm();
-    return J({ ok: true, fired, count: want.size });
+    return J({ ok: true, fired, count: want.size, lv: JSON.parse(this.one('SELECT lv FROM dev WHERE id = ?', id)?.lv || '[]').length });
   }
 
   // 'SUBRO' 공유 폴더: 누구나 읽고, 운영자 비밀번호(OWNER_KEY, Cloudflare에만 있음)를 아는 사람만 바꿈
@@ -205,10 +214,52 @@ export class AlertHub extends DurableObject {
   }
   bn(v) { if (this.bnWas !== v) { this.bnWas = v; this.put('bn', v); } }
 
+  // 자리 계산(하루 한 번, 한 번에 여섯 코인씩)과 도착 확인
+  async levels(devs, codes, px, jobs) {
+    const now = Date.now(), day = Math.floor((now - 120000) / 864e5), today = new Date(now).toISOString().slice(0, 10); // 봉 마감 2분 뒤부터 새로 계산
+    let dirty = false;
+    for (const c of Object.keys(this.lv)) if (!codes.includes(c)) { delete this.lv[c]; dirty = true; }
+    const need = codes.filter(c => px[c] && this.lv[c]?.day !== day && !(this.lv[c]?.retry > now)).slice(0, 6);
+    await Promise.all(need.map(async c => {
+      const was = this.lv[c] || { st: [], atr: 0, l: [] };
+      try {
+        const q = await fetch(`https://api.upbit.com/v1/candles/days?market=${c}&count=200`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+        if (!q.ok) { await q.body?.cancel(); throw new Error(q.status); }
+        const rows = (await q.json()).reverse(), cs = rows.map(x => ({ high: x.high_price, low: x.low_price, close: x.trade_price }));
+        if (rows.length && rows[rows.length - 1].candle_date_time_utc.slice(0, 10) < today) cs.push(cs[cs.length - 1]); // 오늘 첫 체결 전이면 어제 봉까지 다 끝난 봉
+        const L = overlapLevels(cs);
+        this.lv[c] = { ...was, atr: L ? L.atr : 0, l: L ? L.l : [], day, retry: 0 };
+      } catch { this.lv[c] = { ...was, retry: now + 300000 }; }
+      dirty = true;
+    }));
+    const hits = {};
+    for (const c of codes) {
+      const x = this.lv[c], p = px[c];
+      if (!x || !p) continue;
+      const b = JSON.stringify(x.st), h = x.l.length ? arrivals(x, x.st, p, x.px || 0, now) : [];
+      x.px = p;
+      if (h.length) hits[c] = h[0];
+      if (JSON.stringify(x.st) !== b) dirty = true;
+    }
+    if (dirty) this.put('lv', JSON.stringify(this.lv));
+    for (const d of devs) {
+      const l = d.l.filter(c => hits[c]);
+      if (!l.length || jobs.length >= 25) continue;
+      const dev = this.one('SELECT id, ep, p256dh, auth FROM dev WHERE id = ?', d.id);
+      if (!dev) continue;
+      const say = c => `${nameOf(c)} ${hits[c].s === 1 ? '저항' : '지지'} ${fmt(hits[c].p)}`, h = hits[l[0]];
+      jobs.push(this.push(dev, l.length === 1
+        ? { title: `${say(l[0])} 근처`, body: `지금 ${fmt(px[l[0]])} · ${h.n}번 돌아선 자리 + 피보 ${h.f}. 튕긴다는 뜻은 아니에요.`, tag: `subro-lv-${l[0]}`, code: l[0] }
+        : { title: `겹친 자리 도착 ${l.length}개`, body: l.slice(0, 5).map(say).join(' · ') + (l.length > 5 ? ` 외 ${l.length - 5}개` : ''), tag: 'subro-lv', code: l[0] })); // 한꺼번에 움직이면 하나로 묶음
+    }
+  }
+
   async alarm() {
     // 도중에 실패해도 다음 확인은 이어지도록 먼저 예약
-    await this.ctx.storage.setAlarm(Date.now() + EVERY);
-    const codes = this.sql.exec('SELECT DISTINCT code FROM al LIMIT 400').toArray().map(r => r.code);
+    const al = this.sql.exec('SELECT DISTINCT code FROM al LIMIT 400').toArray().map(r => r.code);
+    await this.ctx.storage.setAlarm(Date.now() + (al.length ? EVERY : 60000)); // 지지·저항만 지켜볼 때는 1분마다
+    const lvDev = this.sql.exec('SELECT id, lv FROM dev WHERE lv IS NOT NULL').toArray().map(d => ({ id: d.id, l: JSON.parse(d.lv) }));
+    const lvCodes = [...new Set(lvDev.flatMap(d => d.l))], codes = [...new Set([...al, ...lvCodes])];
     if (!codes.length) { await this.ctx.storage.deleteAlarm(); return; }
     const px = await this.prices(codes);
     if (Object.keys(px).length) this.put('last', Date.now());
@@ -225,6 +276,7 @@ export class AlertHub extends DurableObject {
       const d = this.one('SELECT id, ep, p256dh, auth FROM dev WHERE id = ?', a.dev);
       if (d) jobs.push(this.push(d, { title: `${nameOf(a.code)} ${a.side === -1 ? '▼ 아래로' : '▲ 위로'} ${fmt(a.price)} 도달`, body: `지금 ${fmt(p)}${SRC_NOTE[this.via[a.code]] || ''}`, tag: `subro-al-${a.code}-${a.price}`, code: a.code, price: a.price }));
     }
+    if (lvCodes.length) { try { await this.levels(lvDev, lvCodes, px, jobs); } catch {} }
     await Promise.allSettled(jobs);
     await this.arm();
   }

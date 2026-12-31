@@ -5438,6 +5438,9 @@ var PUSH = { on: store.get('push', '') === '1', state: '', t: null, busy: false,
 const PUSH_URL = DEFAULT_PROXY + '/v1/push/';
 const pushCan = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const pushPost = (p, body, keep) => fetch(PUSH_URL + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: !!keep });
+// 겹친 지지·저항 알림: 지켜볼 코인 이름만 보내고, 자리 계산과 가격 확인은 서버가 함(업비트만, 50개까지)
+var LVP = { on: store.get('lvPush', '') === '1', sent: '', n: 0 };
+const lvCodes = () => (LVP.on ? [...new Set([...allFavs(), ...SHR.items])].filter(c => c.startsWith('KRW-')).slice(0, 50) : []);
 const pushList = () => Object.entries(ALERTS).flatMap(([c, ps]) => ps.map(p => { const x = state.tickers[c]?.price; return { c, p, s: x > 0 ? (p >= x ? 1 : -1) : 0 }; }));
 async function pushSub(ask) {
   const reg = await navigator.serviceWorker.ready, r = await fetch(PUSH_URL + 'key');
@@ -5478,10 +5481,10 @@ async function pushSync(ask) {
   PUSH.busy = true;
   try {
     const sub = ask || !PUSH.sub ? await pushSub(ask) : PUSH.sub;
-    const r = await pushPost('sync', { sub, alerts: pushList() });
+    const lv = lvCodes(), r = await pushPost('sync', { sub, alerts: pushList(), lv });
     if (!r.ok) throw new Error('server');
     const o = await r.json(), n = pushFired(o.fired);
-    PUSH.state = 'ok'; PUSH.count = o.count;
+    PUSH.state = 'ok'; PUSH.count = o.count; LVP.sent = lv.join(); LVP.n = o.lv; LVP.all = lv.length;
     if (n) showToast(`🔔 앱이 꺼져 있는 동안 가격 알림 ${n}개가 울렸어요`, 4000);
   } catch (e) { PUSH.state = ['soon', 'denied'].includes(e.message) ? e.message : 'fail'; PUSH.sub = null; }
   PUSH.busy = false;
@@ -5493,6 +5496,8 @@ function pushInfo(msg) {
   const el = $('pushMsg');
   $('pushOn').checked = PUSH.on;
   $('pushTest').hidden = !(PUSH.on && PUSH.state === 'ok');
+  $('lvOn').checked = PUSH.on && LVP.on;
+  $('lvMsg').textContent = !(PUSH.on && LVP.on) ? '' : PUSH.state !== 'ok' ? '확인하는 중…' : LVP.n == null ? '서버를 준비하는 중이에요. 잠시 뒤 다시 열어 주세요.' : `코인 ${LVP.n}개를 지켜보고 있어요.${LVP.all >= 50 ? ' 50개까지만 볼 수 있어요.' : ''}`;
   el.textContent = msg || (!pushCan() ? '이 브라우저는 지원하지 않아요. 아이폰은 홈 화면에 추가한 뒤에 켤 수 있어요.'
     : !PUSH.on ? '켜면 앱을 완전히 닫아도 🔔 가격 알림이 와요.'
     : PUSH.state === 'ok' ? `켜져 있어요. 서버가 알림 ${PUSH.count}개를 20초마다 확인해요.`
@@ -5517,6 +5522,18 @@ $('pushOn').addEventListener('change', async e => {
     PUSH.sub = null;
   }
 });
+$('lvOn').addEventListener('change', async e => {
+  LVP.on = e.target.checked; store.set('lvPush', LVP.on ? '1' : '');
+  if (LVP.on && !PUSH.on) { // 앱을 꺼도 오는 알림이 있어야 하므로 함께 켬
+    if (!pushCan()) { LVP.on = false; store.set('lvPush', ''); pushInfo(); return; }
+    PUSH.on = true; PUSH.state = ''; pushInfo();
+    await pushSync(true);
+    if (PUSH.state !== 'ok') { PUSH.on = LVP.on = false; store.set('lvPush', ''); }
+    store.set('push', PUSH.on ? '1' : ''); pushInfo();
+  } else { pushInfo(); pushSync(); }
+});
+// 폴더에 코인을 넣거나 빼면 지켜볼 목록도 바꿈
+setInterval(() => { if (PUSH.on && PUSH.state === 'ok' && !PUSH.busy && !PUSH.t && lvCodes().join() !== LVP.sent) pushSoon(); }, 5000);
 $('pushTest').addEventListener('click', async () => {
   pushInfo('시험 알림을 보내는 중…');
   try { const o = await (await pushPost('test', { sub: PUSH.sub })).json(); pushInfo(o.result === 'ok' ? '보냈어요. 몇 초 안에 휴대폰 위쪽에 알림이 떠요.' : o.error === 'slow down' ? '조금 뒤에 다시 눌러 주세요.' : '보내지 못했어요. 껐다가 다시 켜 보세요.'); } catch { pushInfo('서버에 연결하지 못했어요.'); }
@@ -5526,7 +5543,7 @@ navigator.serviceWorker?.addEventListener('message', e => { if (e.data && e.data
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') { pushSoon(); return; }
   // 알림을 긋자마자 앱을 닫아도 서버에 전해지게
-  if (PUSH.on && PUSH.t && PUSH.sub) { clearTimeout(PUSH.t); PUSH.t = null; pushPost('sync', { sub: PUSH.sub, alerts: pushList() }, true).then(r => r.json()).then(o => pushFired(o.fired)).catch(() => {}); }
+  if (PUSH.on && PUSH.t && PUSH.sub) { clearTimeout(PUSH.t); PUSH.t = null; pushPost('sync', { sub: PUSH.sub, alerts: pushList(), lv: lvCodes() }, true).then(r => r.json()).then(o => pushFired(o.fired)).catch(() => {}); }
 });
 $('settings').addEventListener('click', () => pushInfo());
 if (PUSH.on) setTimeout(pushSync, 4000); // 시세를 받은 뒤라야 위·아래 방향을 앎
@@ -5959,6 +5976,7 @@ var HELP = {
   csr: ['지표', 'My Cloud SR', ['빠른·느린 평균선 사이를 구름으로 칠하고, 가격이 구름까지 되돌아왔을 때 롱·숏 신호를 표시해요. 구름이 초록이면 상승, 빨강이면 하락 쪽이에요.', '위에 나오는 거래 수·승률·R은 지금 불러온 봉으로 지나간 신호를 계산한 값이에요. R은 손절 폭의 몇 배를 벌었는지예요. 앞으로도 그럴 거라는 뜻은 아니에요.']],
   vp: ['지표', '매물대(볼륨 프로파일)', ['지금 화면에 보이는 기간에 어느 가격에서 많이 거래됐는지를 오른쪽 가로 막대로 보여 줘요. 막대가 길수록 그 가격에서 거래가 많았던 거예요. 빨강은 오른 봉, 파랑은 내린 봉의 거래량이에요.', '노란 점선은 가장 많이 거래된 가격이에요. 진한 막대는 거래의 약 70%가 몰린 핵심 구간이에요.', '두꺼운 매물대가 지금 가격 위에 있으면 본전에 팔려는 물량이 나올 수 있어 저항, 아래에 있으면 받쳐 주는 지지로 보는 사람이 많아요. 꼭 막히거나 받쳐 주는 건 아니에요.', '차트를 옮기거나 확대하면 보이는 구간으로 다시 계산해요. 봉의 거래량을 저가~고가에 고르게 나눈 어림값이에요.']],
   lv: ['지표', '주요 지지·저항', ['최근 200일 일봉에서 가격이 두 번 이상 돌아선 자리예요. 지금 가격 위에 있으면 저항(분홍), 아래에 있으면 지지(초록)예요. ‘저항 +3.2% · 4번’은 3.2% 위에 네 번 돌아선 자리가 있다는 뜻이에요.', '굵은 실선과 ‘피보 0.618’은 피보나치 자리와 겹친 곳이에요. 최근 60일의 고점과 저점 사이를 0.236·0.382·0.5·0.618·0.786 비율로 나눈 가격이에요. 겹치지 않은 자리는 옅은 점선이에요. 두 번 돌아선 자리가 모자라면 피보나치 자리나 60일 고점·저점으로 채워요.', '업비트 코인 2년 기록에서 겹친 자리는 지지 47%, 저항 48%가 버텼어요. 아무 가격이나 찍었을 때(43%, 45%)보다 조금 나았어요. 겹치지 않은 자리는 차이가 거의 없었어요.', '겹친 자리도 절반 넘게 뚫렸으니 닿았다고 바로 사라는 뜻은 아니에요. 손절이나 목표 가격을 정할 때 참고하세요.']],
+  lvpush: ['지표', '겹친 지지·저항 도착 알림', ['변곡 자리와 피보나치가 겹친 가격(차트의 굵은 실선)에 가까워지면 휴대폰으로 알려 줘요. 앱을 꺼 둬도 와요.', '하루 평균 움직임의 20% 안까지 다가오면 울려요. 같은 자리는 24시간에 한 번만 울리고, 여러 코인이 한꺼번에 도착하면 하나로 묶어요. 켤 때 이미 가까이 있던 자리는 울리지 않아요.', '내가 만든 폴더와 SUBRO 폴더에 있는 업비트 코인을 50개까지 지켜봐요. 바이낸스 선물은 아직 안 돼요.', '차트를 한번 볼 때라는 뜻이지 사라는 신호가 아니에요. 2년 기록에서 겹친 자리도 절반 넘게 뚫렸어요.']],
   dvg: ['지표', 'RSI 다이버전스', ['가격과 RSI가 서로 다른 방향으로 가는 자리예요. 두 저점(고점)을 선으로 이어 보여 줘요.', '연두색 상승 다이버전스: 가격은 더 내려갔는데 RSI 저점은 올라간 경우예요. 내리는 힘이 약해졌다고 봐요. 주황색 하락 다이버전스: 가격은 더 올랐는데 RSI 고점은 낮아진 경우예요. 오르는 힘이 약해졌다고 봐요.', '저점인지는 뒤에 5봉이 더 나와야 알 수 있어서 그만큼 늦게 표시돼요. 대신 한 번 나온 선은 보통 나중에 바뀌지 않아요. RSI 지표를 켜면 RSI 창에도 같은 선이 보여요.', '업비트 원화 코인의 최근 2년 일봉으로 재 보니, 상승 다이버전스 뒤에 산 것과 아무 때나 산 것의 성적이 거의 같았어요. 이것만 보고 사고팔지는 마세요.']],
   vol: ['지표', '거래량', ['그 봉 동안 사고판 코인의 양이에요. 막대가 길수록 많이 거래된 거예요.', '거래량이 많이 붙은 움직임은 참여한 사람이 많다는 뜻이라, 적을 때의 움직임보다 더 눈여겨봐요.']],
   rsi: ['지표', 'RSI', ['최근 오른 힘과 내린 힘을 0~100으로 나타내요. 보통 70 이상을 과매수, 30 이하를 과매도라고 해요.', '과매도는 많이 내렸다는 뜻이지 바닥이라는 뜻은 아니에요. 강하게 내릴 때는 낮은 채로 더 내려가기도 해요.']],
@@ -6113,7 +6131,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 91';
+$('ver').textContent = '버전 92';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
