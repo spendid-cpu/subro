@@ -119,7 +119,7 @@
     </div>
   </header>
 
-  <div class="frow2"><button id="flagBar" class="flagbar" aria-haspopup="dialog" hidden></button><button id="trkBtn" class="trkbtn">추적 시작</button><button id="holdBtn" class="trkbtn" aria-haspopup="dialog">평단</button></div>
+  <div class="frow2"><button id="flagBar" class="flagbar" aria-haspopup="dialog" hidden></button><button id="dgBtn" class="trkbtn dgbtn" aria-haspopup="dialog">진단</button><button id="trkBtn" class="trkbtn">추적 시작</button><button id="holdBtn" class="trkbtn" aria-haspopup="dialog">평단</button></div>
   <section class="stats" aria-label="24시간 요약">
     <div><span>고가</span><b id="hi">-</b></div>
     <div><span>저가</span><b id="lo">-</b></div>
@@ -207,6 +207,21 @@
 <dialog id="plDlg" class="dlg flagdlg" aria-labelledby="plTitle">
   <div class="dlghead"><b id="plTitle">변화</b><button class="close" data-plclose>닫기</button></div>
   <div id="plBody"></div>
+</dialog>
+<dialog id="dgDlg" class="dlg flagdlg" aria-labelledby="dgTitle">
+  <div class="dlghead"><b id="dgTitle">진단</b><button class="close" data-dgclose>닫기</button></div>
+  <div class="holdscroll" id="dgScroll">
+    <div id="dgTop"></div>
+    <div class="trkact"><button type="button" id="dgAl" class="ghost" hidden>저항·지지에 가격 알림 걸기</button></div>
+    <form id="dgCalc" novalidate hidden>
+      <h3>얼마 살까</h3>
+      <label>이번에 잃어도 되는 돈 (<span id="dgUnit">원</span>)<input id="dgLoss" type="text" inputmode="decimal" autocomplete="off" maxlength="16" placeholder="예: 50000"></label>
+      <label>손절 가격<input id="dgStop" type="text" inputmode="decimal" autocomplete="off" maxlength="24"></label>
+      <div id="dgStops" class="dgstops"></div>
+      <div id="dgOut" aria-live="polite"></div>
+    </form>
+    <p class="hint3">사라거나 팔라는 뜻이 아니에요. 확인된 사실만 모았고, 확실히 이기는 조건은 없었어요.</p>
+  </div>
 </dialog>
 <dialog id="holdDlg" class="dlg flagdlg" aria-labelledby="holdTitle">
   <div class="dlghead"><b id="holdTitle"></b><button class="close" data-holdclose="1">닫기</button></div>

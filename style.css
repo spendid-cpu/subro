@@ -844,3 +844,19 @@ body.pc .mcg{grid-template-columns:repeat(3,minmax(0,1fr))}
 @keyframes inSplit{0%,100%{opacity:0;transform:none}30%{opacity:.9;transform:translateX(var(--x))}70%{opacity:.7;transform:translateX(calc(var(--x)*-.6))}}
 @keyframes inLoad{from{transform:scaleX(0)}}
 @media (prefers-reduced-motion:reduce){#intro{animation:inOut .3s ease .9s forwards}#intro *,#intro *::before,#intro *::after{animation:none!important}.in-hex,.in-s{stroke-dashoffset:0}.in-seam,.in-floor{display:none}.in-fill{opacity:.2}}
+
+/* 코인 진단 */
+.dgbtn{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 45%,transparent)}
+#dgDlg h3{margin:14px 16px 6px;font-size:14px}#dgDlg h3 small{color:var(--mut);font-weight:400}
+#dgDlg .hint3{margin:8px 16px;color:var(--mut);font-size:12.5px}#dgDlg .hint3 b{color:var(--ink)}
+.dgnum{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 16px}
+.dgnum span{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px;color:var(--mut);min-width:0}
+.dgnum b{display:block;font-size:17px;color:var(--ink);font-variant-numeric:tabular-nums}.dgnum em{font-style:normal;font-size:12px}
+.dgl{list-style:none;margin:0 16px;padding:0;font-size:13.5px;line-height:1.5}.dgl li{position:relative;padding:3px 0 3px 18px;word-break:keep-all}
+.dgl li:before{position:absolute;left:0;font-weight:700}.dgl.g li:before{content:"+";color:#5fe0ba}.dgl.b li:before{content:"!";color:#ff9d5c;left:3px}
+#dgCalc{border-top:1px solid var(--line);margin-top:14px}
+#dgCalc label{display:block;margin:10px 16px 0;font-size:13px;color:var(--mut)}
+#dgCalc input{display:block;width:100%;box-sizing:border-box;margin-top:4px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:#0c0f13;color:var(--ink);padding:0 10px;font-size:16px;font-variant-numeric:tabular-nums}
+.dgstops{display:flex;gap:6px;margin:8px 16px 0}.dgstops button{flex:1;min-width:0;min-height:44px;border:1px solid var(--line);border-radius:10px;background:none;color:var(--ink);font-size:12.5px;padding:2px}
+.dgstops small{display:block;font-size:10.5px;color:var(--mut)}.dgstops button[aria-pressed="true"]{border-color:var(--acc);color:var(--acc)}
+#dgOut dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:12px 16px 4px;font-size:13.5px}#dgOut dt{color:var(--mut)}#dgOut dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}#dgOut dd b{font-size:17px;color:var(--acc)}

@@ -6001,6 +6001,119 @@ document.addEventListener('keydown', e => {
   const i = L.indexOf(state.market), n = i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1);
   if (L[n]) { select(L[n]); pcMark(true); }
 });
+// ---------- 코인 진단: 지금 자리의 좋은 점·걸리는 점, 가까운 저항·지지와 손익비, 잃을 돈에 맞춘 살 금액 ----------
+// 업비트 2년 일봉(20일 거래대금 5억 이상, 30일 안)에서 저항·지지를 이 방식으로 잡아 보니 손익비가 클수록 목표에 먼저 닿는 비율이 낮아져
+// 거래당 성적은 비슷하거나 나빴음(-0.10R → -0.19R). 그래서 손익비로 순위를 매기지 않고 닿은 비율을 함께 보여 줌
+var DG = { code: '', d: null, stop: 0, tgt: 0, at: 0 };
+const DG_HIT = [[0.7, 61], [1.2, 44], [2, 32], [Infinity, 20]];
+const DG_FEE = 0.001; // 사고팔 때 수수료 합계(업비트 0.05%씩)
+// cs: 일봉(마지막은 오늘), p: 지금 가격, btc: 비트코인 일봉
+function dgCalc(cs, p, btc) {
+  const n = cs.length - 1;
+  if (n < 30 || !(p > 0)) return null;
+  const c = [...cs.slice(0, n).map(x => x.close), p], ma = k => (c.length < k ? null : c.slice(-k).reduce((s, x) => s + x, 0) / k);
+  let a = 0;
+  for (let i = n - 14; i < n; i++) a += (Math.max(cs[i].high, cs[i - 1].close) - Math.min(cs[i].low, cs[i - 1].close)) / 14;
+  // 앞뒤 3일보다 높은 고점·낮은 저점(최근 90일). 너무 가까운 자리는 평범한 흔들림에도 닿아서 뺌
+  let R = Infinity, S = 0;
+  for (let i = Math.max(3, n - 90); i + 3 < n; i++) {
+    const w = cs.slice(i - 3, i + 4);
+    if (cs[i].high > p + a / 2 && cs[i].high < R && w.every(x => x.high <= cs[i].high)) R = cs[i].high;
+    if (cs[i].low < p - a * 0.7 && cs[i].low > S && w.every(x => x.low >= cs[i].low)) S = cs[i].low;
+  }
+  const v = cs.slice(Math.max(0, n - 20), n).map(x => x.volume * x.close).sort((x, y) => x - y), b = btc && btc.length > 30 ? btc[btc.length - 1].close / btc[btc.length - 31].close - 1 : null;
+  return { p, atr: a, m20: ma(20), m60: ma(60), rsi: rsi(c, 14)[c.length - 1], R: R < Infinity ? R : null, S: S || null, rr: R < Infinity && S ? (R - p) / (p - S) : null, v: v[v.length >> 1] || 0, r30: p / c[c.length - 31] - 1, b30: b };
+}
+function dgPoints(code, d) {
+  const good = [], bad = [], sp = supOf(code), cap = capKrw(code), f = FLAG.map[code], u = nextUnlock(code), won = d.v * (exOf(code) === 'binance' ? usdtKrw() : 1), P = r => `${r >= 0 ? '+' : ''}${(r * 100).toFixed(Math.abs(r) < 0.1 ? 1 : 0)}%`;
+  const g20 = d.p / d.m20 - 1;
+  if (g20 < 0) bad.push(`MA20 아래예요 (${P(g20)})`);
+  else if (g20 > 0.12) bad.push(`MA20보다 ${P(g20)} 위라 이미 많이 오른 자리예요`);
+  else if (g20 < 0.005) bad.push(`MA20 바로 위(${P(g20)})라 쉽게 깨질 수 있어요`);
+  else good.push(`MA20 위에 있어요 (${P(g20)})`);
+  if (d.m60) { const g = d.p / d.m60 - 1; (g >= 0 ? good : bad).push(g >= 0 ? `MA60 위라 큰 흐름이 나쁘지 않아요 (${P(g)})` : `MA60 아래라 큰 흐름은 아직 하락이에요 (${P(g)})`); }
+  if (d.rsi >= 70) bad.push(`일봉 RSI ${d.rsi.toFixed(0)}으로 과열 쪽이에요`);
+  if (d.rsi <= 30) bad.push(`일봉 RSI ${d.rsi.toFixed(0)}으로 아직 많이 밀린 상태예요`);
+  if (d.b30 != null && !/(^|[-:])BTC/.test(code)) { const q = d.r30 - d.b30; if (q >= 0.05) good.push(`30일 동안 비트코인보다 강했어요 (${P(d.r30)}, 비트 ${P(d.b30)})`); if (q <= -0.05) bad.push(`30일 동안 비트코인보다 약했어요 (${P(d.r30)}, 비트 ${P(d.b30)})`); }
+  if (won < 1e9) bad.push(`하루 거래가 약 ${plWon(won)}원이라 사고팔 때 가격이 밀릴 수 있어요`); else if (won >= 5e9) good.push(`거래가 넉넉해요 (하루 약 ${plWon(won)}원)`);
+  if (cap != null) { if (cap < 1e11) bad.push(`시총 ${fmtCap(cap)}원으로 작아 크게 흔들릴 수 있어요`); else if (cap >= 5e11) good.push(`시총이 큰 편이에요 (${fmtCap(cap)}원)`); }
+  if (sp) { const k = sp[0] / sp[1]; if (k >= 0.8) good.push(`유통 ${pct0(k)}라 더 풀릴 물량이 적어요`); else if (k < 0.5) bad.push(`유통 ${pct0(k)}뿐이라 풀릴 물량이 많아요`); }
+  if (u && dday(u.d) <= 30) bad.push(`락업 해제가 ${ddayTxt(dday(u.d))}예요`);
+  if (f && f.w) bad.unshift('업비트 유의 종목이에요');
+  if (f && f.c.length) bad.push(`업비트 주의: ${f.c.map(k => (FLAG_KO[k] ? FLAG_KO[k][1] : '기타')).join(', ')}`);
+  return { good, bad };
+}
+// 잃어도 되는 돈 → 살 금액. 손절에 닿으면 수수료까지 합쳐 딱 그만큼 잃음
+const dgSize = (loss, p, stop) => (loss > 0 && stop > 0 && stop < p ? loss / ((p - stop) / p + DG_FEE) : 0);
+function dgStops(d) {
+  const o = [];
+  if (d.S) o.push(['지지', d.S]);
+  if (d.m20 < d.p * 0.995) o.push(['MA20', tickRound(DG.code, d.m20)]);
+  o.push(['-5%', tickRound(DG.code, d.p * 0.95)], ['-10%', tickRound(DG.code, d.p * 0.9)]);
+  return o;
+}
+function dgRender() {
+  const d = DG.d, code = DG.code, F = v => fmtP(code, v), P = v => pct(v / d.p - 1);
+  const { good, bad } = dgPoints(code, d), li = (a, c) => `<ul class="dgl ${c}">${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`, hit = d.rr == null ? 0 : DG_HIT.find(x => d.rr < x[0])[1];
+  $('dgTop').innerHTML = `<div class="dgnum"><span>지금 <b>${F(d.p)}</b></span><span>저항 <b>${d.R ? F(d.R) : '없음'}</b>${d.R ? `<em class="up">${P(d.R)}</em>` : ''}</span><span>지지 <b>${d.S ? F(d.S) : '없음'}</b>${d.S ? `<em class="down">${P(d.S)}</em>` : ''}</span><span>손익비 ${qm('rr')} <b>${d.rr == null ? '-' : d.rr.toFixed(1)}</b></span></div>`
+    + (hit ? `<p class="hint3">업비트 2년 기록에서 손익비가 비슷할 때 30일 안에 저항에 먼저 닿은 경우는 <b>${hit}%</b>였어요. 손익비가 커도 평균 성적이 더 좋지는 않았어요.</p>` : `<p class="hint3">최근 90일 안에 ${d.R ? '아래쪽에 지지로' : d.S ? '위쪽에 저항으로' : '저항·지지로'} 볼 자리가 없어 손익비를 계산하지 않았어요.</p>`)
+    + `<h3>좋은 점 <small>${good.length}개</small></h3>${good.length ? li(good, 'g') : '<p class="hint3">눈에 띄는 좋은 점이 없어요.</p>'}<h3>걸리는 점 <small>${bad.length}개</small></h3>${bad.length ? li(bad, 'b') : '<p class="hint3">눈에 띄는 문제가 없어요.</p>'}`;
+  $('dgStops').innerHTML = dgStops(d).map(([t, v]) => `<button type="button" data-dgstop="${v}">${t}<small>${F(v)}</small></button>`).join('');
+  $('dgAl').hidden = !d.R && !d.S;
+}
+function dgOut() {
+  const d = DG.d, code = DG.code, cur = holdCur(code), loss = holdNum($('dgLoss').value), stop = holdNum($('dgStop').value), el = $('dgOut');
+  $('dgStops').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.dgstop === stop)));
+  if (!$('dgLoss').value.trim() || !$('dgStop').value.trim()) { el.innerHTML = '<p class="hint3">이번에 잃어도 되는 돈을 적으면 살 금액을 알려 드려요.</p>'; return; }
+  if (!(loss > 0) || !(stop > 0)) { el.innerHTML = '<p class="holderr">금액과 가격을 숫자로 적어 주세요.</p>'; return; }
+  if (stop >= d.p) { el.innerHTML = `<p class="holderr">손절 가격은 지금 가격(${fmtP(code, d.p)})보다 낮아야 해요.</p>`; return; }
+  const amt = dgSize(loss, d.p, stop), q = amt / d.p, warn = [];
+  if (d.v && amt > d.v * 0.01) warn.push(`하루 거래의 ${(amt / d.v * 100).toFixed(amt > d.v * 0.1 ? 0 : 1)}%나 되는 금액이에요. 나눠 사고, 손절 때 더 손해 볼 수 있다고 생각하세요.`);
+  if (d.p - stop < d.atr * 0.7) warn.push('손절이 하루 평균 움직임보다 가까워서 평범한 흔들림에도 닿을 수 있어요.');
+  if (cur === 'KRW' && amt < 5000) warn.push('업비트 최소 주문 금액(5,000원)보다 작아요.');
+  if (cur !== 'KRW') warn.push('레버리지 전의 전체 포지션 크기예요. 롱 기준으로 계산했어요.');
+  el.innerHTML = `<dl><dt>살 금액</dt><dd><b>${fmtMoneyC(cur, amt)}</b></dd><dt>수량</dt><dd>${q.toLocaleString('en-US', { maximumFractionDigits: q >= 100 ? 0 : q >= 1 ? 2 : 6 })}</dd><dt>손절까지</dt><dd class="down">${pct(stop / d.p - 1)}</dd>${d.R ? `<dt>저항에서 팔면</dt><dd class="up">${signC(cur, amt * (d.R / d.p - 1 - DG_FEE))}</dd>` : ''}</dl>` + warn.map(x => `<p class="hint3">${x}</p>`).join('');
+}
+async function dgOpen() {
+  const code = state.market;
+  DG.code = code; DG.d = null;
+  $('dgTitle').textContent = `${labelOf(code)} 진단`;
+  $('dgTop').innerHTML = '<p class="hint3">일봉을 보고 있어요…</p>'; $('dgCalc').hidden = true; $('dgAl').hidden = true;
+  if (!$('dgDlg').open) $('dgDlg').showModal();
+  $('dgScroll').scrollTop = 0;
+  const day = TF.find(t => t.id === '1d'), up = code.startsWith('KRW-') || exOf(code) === 'upbit';
+  try {
+    const [cs, btc] = await Promise.all([EX[exOf(code)].candles(code, day), (up ? EX.upbit.candles('KRW-BTC', day) : EX.binance.candles('BN:BTCUSDT', day)).catch(() => null), loadFlags().catch(() => {})]);
+    if (DG.code !== code || !$('dgDlg').open) return;
+    DG.d = dgCalc(cs.slice(-200), state.tickers[code]?.price || cs[cs.length - 1].close, btc);
+    if (!DG.d) { $('dgTop').innerHTML = '<p class="hint3">상장한 지 얼마 안 돼 일봉이 모자라요. 30일이 지나면 볼 수 있어요.</p>'; return; }
+    $('dgUnit').textContent = holdCur(code) === 'KRW' ? '원' : 'USDT';
+    const k = 'dgLoss:' + holdCur(code); $('dgLoss').value = store.get(k, '');
+    $('dgStop').value = holdRaw(DG.d.S || tickRound(code, DG.d.p * 0.95));
+    $('dgCalc').hidden = false;
+    dgRender(); dgOut();
+  } catch { if (DG.code === code) $('dgTop').innerHTML = '<p class="hint3">일봉을 받지 못했어요. 잠시 뒤 다시 열어 주세요.</p>'; }
+}
+$('dgBtn').addEventListener('click', dgOpen);
+$('dgCalc').addEventListener('submit', e => { e.preventDefault(); document.activeElement?.blur(); });
+$('dgCalc').addEventListener('input', () => {
+  if (!DG.d) return;
+  const v = holdNum($('dgLoss').value);
+  store.set('dgLoss:' + holdCur(DG.code), v > 0 ? $('dgLoss').value.trim() : '');
+  dgOut();
+});
+$('dgDlg').addEventListener('click', e => {
+  if (e.target === $('dgDlg') || e.target.closest('[data-dgclose]')) { $('dgDlg').close(); return; }
+  const s = e.target.closest('[data-dgstop]');
+  if (s) { $('dgStop').value = holdRaw(+s.dataset.dgstop); dgOut(); return; }
+  if (e.target.closest('#dgAl') && DG.d && DRAW.code === DG.code) {
+    const have = ALERTS[DG.code] || [], add = [DG.d.R, DG.d.S].filter(p => p && !have.includes(p)), tm = state.candles[state.candles.length - 1]?.time || 0;
+    for (const p of add) DRAW.items.push({ type: 'alert', pts: [{ t: tm, p }] });
+    if (add.length) { drawSave(); drawUi(); dcv.dataset.dirty = 1; askNotify(); }
+    $('dgDlg').close();
+    showToast(add.length ? `${add.map(p => fmtP(DG.code, p)).join(', ')}에 닿으면 알려 드려요` : '이미 알림이 걸려 있어요', 3000);
+  }
+});
 // ---------- 용어 설명: 용어 옆 '?'를 누르면 쉬운 설명이 뜸 ----------
 // [묶음, 이름, 설명 문단들, 뱃지 글자를 알아보는 규칙(있을 때만)]
 var HELP = {
@@ -6067,6 +6180,7 @@ var HELP = {
   bvol3: ['과매도·추세 폴더', '거래대금 ○배', ['거래대금이 앞 20일 평균의 몇 배인지예요. ‘3일’은 최근 3일 평균, ‘돌파일’은 추세선을 넘은 날의 값이에요.'], /거래대금 [\d.]+배/],
   bhold: ['과매도·추세 폴더', '가격 유지 · 비트보다 · 비트 하락 버팀', ['‘5일 가격 유지’는 5일 동안 3% 안에서 움직인 것, ‘7일 비트보다’는 7일 수익률이 비트코인보다 높은 것이에요.', '‘비트 하락 5일 버팀’은 최근 14일 중 비트코인이 내린 5일 동안, 합쳐서 비트코인보다 덜 내렸다는 뜻이에요.'], /가격 유지|비트보다|버팀$/],
   bpb: ['과매도·추세 폴더', '돌파 뒤 눌림 · 추격 주의', ['‘돌파 뒤 MA20 눌림’은 하락 추세선을 넘은 지 2~15일 된 코인이 일봉 MA20 근처까지 내려왔지만 아직 MA20과 추세선 위에 있다는 뜻이에요. 그 사이 한 번이라도 MA20 아래에서 마감했으면 표시하지 않아요.', '2년 기록에서 7일 뒤 성적을 같은 날 전체 코인 평균과 비교했어요. 돌파한 날 산 경우 -1.3%p, 거래가 2배 터진 돌파 -3.0%p, 돌파 뒤 10% 더 오른 걸 산 경우 -1.7%p, MA20까지 눌렸을 때 +0.3%p였어요.', '눌림이 가장 나았지만 평균보다 확실히 좋은 건 아니에요. 산다면 MA20 아래에서 마감할 때를 손절 기준으로 삼는 식으로 쓰세요.', '상승 다이버전스의 ‘두 번째 저점 근처로 다시 눌림’은 그 저점 3% 안까지 내려왔다는 뜻이에요. 기록은 평균보다 +0.4%p로 비슷했고, 저점 아래에서 마감하면 폴더에서 빠져요.'], /MA20 눌림|추격 주의|다시 눌림/],
+  rr: ['지표', '손익비', ['저항까지 벌 폭을 지지까지 잃을 폭으로 나눈 값이에요. 2.0이면 잃을 때의 두 배를 벌 수 있는 자리라는 뜻이에요.', '저항·지지는 최근 90일 일봉에서 앞뒤 3일보다 높은 고점과 낮은 저점 가운데 지금 가격에 가까운 것이에요. 너무 가까운 자리는 평범한 흔들림에도 닿아서 빼요.', '높을수록 좋은 건 아니에요. 2년 기록에서 저항에 먼저 닿은 경우가 손익비 0.7 미만은 61%, 2 이상은 20%였고, 수수료를 빼면 어느 쪽도 평균은 손해였어요. 그래서 손익비로 코인 순위를 매기지 않아요.']],
   btrd: ['과매도·추세 폴더', '하락 추세선 돌파', ['고점들을 이은 내리막 선을 종가가 위로 넘었다는 뜻이에요. ‘10/6·11/20 고점 연결’은 어느 날 고점을 이은 선인지예요.', '넘었다가 다시 내려오는 경우도 많아요.'], /추세선|고점 연결/],
   bma20: ['과매도·추세 폴더', 'MA20 뱃지', ['일봉 20일 평균 가격과 비교한 거예요. ‘MA20 위 +5%’는 평균보다 5% 높다는 뜻, ‘MA20 돌파’는 최근 평균 위로 올라섰다는 뜻이에요.'], /^MA20/],
   bhigh: ['과매도·추세 폴더', '20일 신고가 · 상승 추세 · 과열 주의', ['‘20일 신고가’는 최근 20일 종가보다 높은 것, ‘상승 추세’는 가격이 20일선 위이고 20일선도 60일선 위에서 오르는 중인 것이에요.', '‘과열 주의’는 일봉 RSI가 75 이상이거나 하루에 15% 넘게 오른 것이에요.'], /신고가|상승 추세|과열/],
@@ -6171,7 +6285,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 94';
+$('ver').textContent = '버전 95';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
