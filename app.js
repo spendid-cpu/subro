@@ -708,7 +708,7 @@ function renderWatch() {
   $('favAll').hidden = !(folder().pick || folder().look) || n === 0;
   $('favAll').textContent = `☆ ${n}개 모두 내 폴더에 담기`;
   $('wl').classList.toggle('paper', !!folder().paper);
-  $('wl').classList.toggle('pklist', !!(folder().pick || folder().look));
+  $('wl').classList.toggle('pklist', !!(folder().pick || folder().look || (state.fi === SUB_FI && !state.editing)));
   $('edit').textContent = state.editing ? '완료' : '편집';
   $('edit').hidden = n === 0 || !!folder().paper;
   $('wl').classList.toggle('editing', state.editing);
@@ -2804,7 +2804,7 @@ function sparkCell(code) {
 // 신호 뱃지(봉이 닫힌 것만 봄): My Cloud SR 최근 신호, RSI 과매수·과매도, 거래량 급증
 const sigCache = new Map(); // code → { key, html }
 function badgeHtml(code) {
-  return holdBadge(code) + trackBadge(code) + flagBadge(code) + pickBadge(code) + paperBadge(code) + sigBadge(code);
+  return holdBadge(code) + trackBadge(code) + flagBadge(code) + pickBadge(code) + paperBadge(code) + sigBadge(code) + dgAdvice(code);
 }
 function sigBadge(code) {
   if (!rowOpt('badge')) return '';
@@ -3778,7 +3778,7 @@ $('favDlg').addEventListener('click', async e => {
 const SHR_URL = DEFAULT_PROXY + '/v1/shared';
 var shrT = null, shrBusy = false, shrAt = 0;
 const shrPost = (p, body, keep) => fetch(SHR_URL + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: !!keep });
-const shrDirty = () => SHR.items.join() !== SHR.sent;
+function shrDirty() { return SHR.items.join() !== SHR.sent; } // 시작할 때 saveFolders가 먼저 부를 수 있어 function으로
 function shrApply(o) {
   SHR.items = cleanList(o.items); SHR.v = +o.v || 0; SHR.sent = SHR.items.join();
   store.set('shared', JSON.stringify({ items: SHR.items, v: SHR.v }));
@@ -3829,6 +3829,7 @@ function shrNote() {
   if (state.fi !== SUB_FI) return;
   $('shrNote').innerHTML = SHR.key ? '<b>운영자 모드</b> · 여기서 넣고 빼고 옮기면 <b>모두의 화면이 바뀌어요.</b> 길게 눌러 끌면 순서, 왼쪽으로 밀면 삭제'
     : `<b>모두가 같이 보는 목록</b>이에요${SHR.v ? ` (${trkWhen(SHR.v)} 변경)` : ''}. 사라는 뜻은 아니에요. ☆를 누르면 내 폴더에 담겨요.`;
+  $('shrNote').innerHTML += ` <button type="button" data-dgadv aria-pressed="${dgaOn()}">조언 ${dgaOn() ? '접기' : '펼치기'}</button>`;
 }
 function shrInfo(msg) {
   $('shrLogin').hidden = !!SHR.key; $('shrOut').hidden = !SHR.key;
@@ -6016,31 +6017,34 @@ function dgCalc(cs, p, btc) {
   for (let i = n - 14; i < n; i++) a += (Math.max(cs[i].high, cs[i - 1].close) - Math.min(cs[i].low, cs[i - 1].close)) / 14;
   // 앞뒤 3일보다 높은 고점·낮은 저점(최근 90일). 너무 가까운 자리는 평범한 흔들림에도 닿아서 뺌
   let R = Infinity, S = 0;
+  const up = []; // 지금 위에 있고 그 뒤로 종가가 아직 넘지 못한 고점들. '넘으면'에 쓰는 자리는 가장 가까운 고점 무리의 맨 위
   for (let i = Math.max(3, n - 90); i + 3 < n; i++) {
     const w = cs.slice(i - 3, i + 4);
+    if (cs[i].high > p + a * 0.1 && w.every(x => x.high <= cs[i].high) && cs.slice(i + 1, n).every(x => x.close <= cs[i].high)) up.push(cs[i].high);
     if (cs[i].high > p + a / 2 && cs[i].high < R && w.every(x => x.high <= cs[i].high)) R = cs[i].high;
     if (cs[i].low < p - a * 0.7 && cs[i].low > S && w.every(x => x.low >= cs[i].low)) S = cs[i].low;
   }
   const v = cs.slice(Math.max(0, n - 20), n).map(x => x.volume * x.close).sort((x, y) => x - y), b = btc && btc.length > 30 ? btc[btc.length - 1].close / btc[btc.length - 31].close - 1 : null;
-  return { p, atr: a, m20: ma(20), m60: ma(60), rsi: rsi(c, 14)[c.length - 1], R: R < Infinity ? R : null, S: S || null, rr: R < Infinity && S ? (R - p) / (p - S) : null, v: v[v.length >> 1] || 0, r30: p / c[c.length - 31] - 1, b30: b };
+  const u0 = Math.min(...up), R1 = up.length ? Math.max(...up.filter(x => x <= u0 + a * 0.35)) : null;
+  return { p, R1, atr: a, m20: ma(20), m60: ma(60), rsi: rsi(c, 14)[c.length - 1], R: R < Infinity ? R : null, S: S || null, rr: R < Infinity && S ? (R - p) / (p - S) : null, v: v[v.length >> 1] || 0, r30: p / c[c.length - 31] - 1, b30: b };
 }
 function dgPoints(code, d) {
   const good = [], bad = [], sp = supOf(code), cap = capKrw(code), f = FLAG.map[code], u = nextUnlock(code), won = d.v * (exOf(code) === 'binance' ? usdtKrw() : 1), P = r => `${r >= 0 ? '+' : ''}${(r * 100).toFixed(Math.abs(r) < 0.1 ? 1 : 0)}%`;
-  const g20 = d.p / d.m20 - 1;
-  if (g20 < 0) bad.push(`MA20 아래예요 (${P(g20)})`);
-  else if (g20 > 0.12) bad.push(`MA20보다 ${P(g20)} 위라 이미 많이 오른 자리예요`);
-  else if (g20 < 0.005) bad.push(`MA20 바로 위(${P(g20)})라 쉽게 깨질 수 있어요`);
-  else good.push(`MA20 위에 있어요 (${P(g20)})`);
-  if (d.m60) { const g = d.p / d.m60 - 1; (g >= 0 ? good : bad).push(g >= 0 ? `MA60 위라 큰 흐름이 나쁘지 않아요 (${P(g)})` : `MA60 아래라 큰 흐름은 아직 하락이에요 (${P(g)})`); }
-  if (d.rsi >= 70) bad.push(`일봉 RSI ${d.rsi.toFixed(0)}으로 과열 쪽이에요`);
-  if (d.rsi <= 30) bad.push(`일봉 RSI ${d.rsi.toFixed(0)}으로 아직 많이 밀린 상태예요`);
-  if (d.b30 != null && !/(^|[-:])BTC/.test(code)) { const q = d.r30 - d.b30; if (q >= 0.05) good.push(`30일 동안 비트코인보다 강했어요 (${P(d.r30)}, 비트 ${P(d.b30)})`); if (q <= -0.05) bad.push(`30일 동안 비트코인보다 약했어요 (${P(d.r30)}, 비트 ${P(d.b30)})`); }
-  if (won < 1e9) bad.push(`하루 거래가 약 ${plWon(won)}원이라 사고팔 때 가격이 밀릴 수 있어요`); else if (won >= 5e9) good.push(`거래가 넉넉해요 (하루 약 ${plWon(won)}원)`);
-  if (cap != null) { if (cap < 1e11) bad.push(`시총 ${fmtCap(cap)}원으로 작아 크게 흔들릴 수 있어요`); else if (cap >= 5e11) good.push(`시총이 큰 편이에요 (${fmtCap(cap)}원)`); }
-  if (sp) { const k = sp[0] / sp[1]; if (k >= 0.8) good.push(`유통 ${pct0(k)}라 더 풀릴 물량이 적어요`); else if (k < 0.5) bad.push(`유통 ${pct0(k)}뿐이라 풀릴 물량이 많아요`); }
-  if (u && dday(u.d) <= 30) bad.push(`락업 해제가 ${ddayTxt(dday(u.d))}예요`);
-  if (f && f.w) bad.unshift('업비트 유의 종목이에요');
-  if (f && f.c.length) bad.push(`업비트 주의: ${f.c.map(k => (FLAG_KO[k] ? FLAG_KO[k][1] : '기타')).join(', ')}`);
+  const W = won >= 1e10 ? fmtCap(won) : plWon(won), g20 = d.p / d.m20 - 1;
+  if (g20 < 0) bad.push([`MA20 아래예요 (${P(g20)})`, `MA20 아래 ${P(g20)}`]);
+  else if (g20 > 0.12) bad.push([`MA20보다 ${P(g20)} 위라 이미 많이 오른 자리예요`, `많이 오름 MA20 ${P(g20)}`]);
+  else if (g20 < 0.005) bad.push([`MA20 바로 위(${P(g20)})라 쉽게 깨질 수 있어요`, `MA20 바로 위 ${P(g20)}`]);
+  else good.push([`MA20 위에 있어요 (${P(g20)})`, `MA20 위 ${P(g20)}`]);
+  if (d.m60) { const g = d.p / d.m60 - 1; (g >= 0 ? good : bad).push(g >= 0 ? [`MA60 위라 큰 흐름이 나쁘지 않아요 (${P(g)})`, `MA60 위 ${P(g)}`] : [`MA60 아래라 큰 흐름은 아직 하락이에요 (${P(g)})`, `MA60 아래 ${P(g)}`]); }
+  if (d.rsi >= 70) bad.push([`일봉 RSI가 ${d.rsi.toFixed(0)}이라 과열 쪽이에요`, `과열 RSI ${d.rsi.toFixed(0)}`]);
+  if (d.rsi <= 30) bad.push([`일봉 RSI가 ${d.rsi.toFixed(0)}이라 아직 많이 밀린 상태예요`, `과매도 RSI ${d.rsi.toFixed(0)}`]);
+  if (d.b30 != null && !/(^|[-:])BTC/.test(code)) { const q = d.r30 - d.b30; if (q >= 0.05) good.push([`30일 동안 비트코인보다 강했어요 (${P(d.r30)}, 비트 ${P(d.b30)})`, `비트보다 강함 ${P(q)}p`]); if (q <= -0.05) bad.push([`30일 동안 비트코인보다 약했어요 (${P(d.r30)}, 비트 ${P(d.b30)})`, `비트보다 약함 ${P(q)}p`]); }
+  if (won < 1e9) bad.push([`하루 거래가 약 ${W}원이라 사고팔 때 가격이 밀릴 수 있어요`, `거래 적음 하루 ${W}`]); else if (won >= 5e9) good.push([`거래가 넉넉해요 (하루 약 ${W}원)`, `거래 넉넉 하루 ${W}`]);
+  if (cap != null) { if (cap < 1e11) bad.push([`시총이 ${fmtCap(cap)}원으로 작아 크게 흔들릴 수 있어요`, `시총 작음 ${fmtCap(cap)}`]); else if (cap >= 5e11) good.push([`시총이 큰 편이에요 (${fmtCap(cap)}원)`, `시총 큼 ${fmtCap(cap)}`]); }
+  if (sp) { const k = sp[0] / sp[1]; if (k >= 0.8) good.push([`유통 ${pct0(k)}라 더 풀릴 물량이 적어요`, `유통 ${pct0(k)}`]); else if (k < 0.5) bad.push([`유통 ${pct0(k)}뿐이라 풀릴 물량이 많아요`, k < 0.3 ? '' : `유통 적음 ${pct0(k)}`]); }
+  if (u && dday(u.d) <= 30) bad.push([`락업 해제가 ${ddayTxt(dday(u.d))}예요`, '']);
+  if (f && f.w) bad.unshift(['업비트 유의 종목이에요', '']);
+  if (f && f.c.length) bad.push([`업비트 주의: ${f.c.map(k => (FLAG_KO[k] ? FLAG_KO[k][1] : '기타')).join(', ')}`, '']);
   return { good, bad };
 }
 // 잃어도 되는 돈 → 살 금액. 손절에 닿으면 수수료까지 합쳐 딱 그만큼 잃음
@@ -6054,7 +6058,7 @@ function dgStops(d) {
 }
 function dgRender() {
   const d = DG.d, code = DG.code, F = v => fmtP(code, v), P = v => pct(v / d.p - 1);
-  const { good, bad } = dgPoints(code, d), li = (a, c) => `<ul class="dgl ${c}">${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`, hit = d.rr == null ? 0 : DG_HIT.find(x => d.rr < x[0])[1];
+  const { good, bad } = dgPoints(code, d), li = (a, c) => `<ul class="dgl ${c}">${a.map(x => `<li>${esc(x[0])}</li>`).join('')}</ul>`, hit = d.rr == null ? 0 : DG_HIT.find(x => d.rr < x[0])[1];
   $('dgTop').innerHTML = `<div class="dgnum"><span>지금 <b>${F(d.p)}</b></span><span>저항 <b>${d.R ? F(d.R) : '없음'}</b>${d.R ? `<em class="up">${P(d.R)}</em>` : ''}</span><span>지지 <b>${d.S ? F(d.S) : '없음'}</b>${d.S ? `<em class="down">${P(d.S)}</em>` : ''}</span><span>손익비 ${qm('rr')} <b>${d.rr == null ? '-' : d.rr.toFixed(1)}</b></span></div>`
     + (hit ? `<p class="hint3">업비트 2년 기록에서 손익비가 비슷할 때 30일 안에 저항에 먼저 닿은 경우는 <b>${hit}%</b>였어요. 손익비가 커도 평균 성적이 더 좋지는 않았어요.</p>` : `<p class="hint3">최근 90일 안에 ${d.R ? '아래쪽에 지지로' : d.S ? '위쪽에 저항으로' : '저항·지지로'} 볼 자리가 없어 손익비를 계산하지 않았어요.</p>`)
     + `<h3>좋은 점 <small>${good.length}개</small></h3>${good.length ? li(good, 'g') : '<p class="hint3">눈에 띄는 좋은 점이 없어요.</p>'}<h3>걸리는 점 <small>${bad.length}개</small></h3>${bad.length ? li(bad, 'b') : '<p class="hint3">눈에 띄는 문제가 없어요.</p>'}`;
@@ -6113,6 +6117,55 @@ $('dgDlg').addEventListener('click', e => {
     $('dgDlg').close();
     showToast(add.length ? `${add.map(p => fmtP(DG.code, p)).join(', ')}에 닿으면 알려 드려요` : '이미 알림이 걸려 있어요', 3000);
   }
+});
+
+// ---------- SUBRO 폴더: 코인마다 진단을 줄 아래에 붙임. 일봉은 10분마다 새로 받고, 가격이 바뀌면 그때그때 다시 계산 ----------
+var DGA = { m: {}, busy: false };
+const dgaOn = () => store.get('dgAdv', '1') !== '0';
+const dgaBtc = code => (exOf(code) === 'binance' ? 'BN:BTCUSDT' : 'KRW-BTC');
+// 지금 자리를 한 마디로. 좋고 나쁨의 예측이 아니라 위치 설명
+function dgaSpot(d) {
+  const g = d.p / d.m20 - 1, base = Math.max(d.S || 0, d.m20 < d.p - d.atr * 0.7 ? d.m20 : 0) || null;
+  const t = g > 0.12 ? ['많이 오른 자리', 'hotw'] : d.R1 && d.R1 - d.p < Math.min(d.atr, d.p * 0.08) ? [`저항 가까움 ${pct(d.R1 / d.p - 1)}`, 'hotw'] : base && d.p - base < Math.min(d.atr, d.p * 0.08) ? [`받치는 자리 가까움 ${pct(base / d.p - 1)}`, 'hold'] : g < 0 ? ['MA20 아래', 'short'] : ['중간 자리', 'fsup'];
+  return { t, base: base && base / d.p > 0.75 ? base : null };
+}
+function dgAdvice(code) {
+  if (!DGA || state.fi !== SUB_FI || state.editing || !dgaOn()) return '';
+  const x = DGA.m[code], p = state.tickers[code]?.price;
+  if (!x || !x.cs) return `<span class="dga"><i class="dgw">${x ? '일봉을 받지 못했어요. 곧 다시 해 볼게요' : '진단하는 중…'}</i></span>`;
+  if (x.h && Date.now() - x.t < 4000) return x.h;
+  const d = dgCalc(x.cs, p || x.cs[x.cs.length - 1].close, DGA.m[dgaBtc(code)]?.cs);
+  x.t = Date.now();
+  if (!d) return x.h = '<span class="dga"><i class="dgw">상장한 지 얼마 안 돼 아직 진단할 수 없어요 (일봉 30개부터)</i></span>';
+  const F = v => fmtP(code, tickRound(code, v)), { t, base } = dgaSpot(d), { good, bad } = dgPoints(code, d), c = (a, k) => a.filter(q => q[1]).map(q => `<i class="bd ${k}">${esc(q[1])}</i>`).join('');
+  return x.h = `<span class="dga"><i class="dgr"><i class="bd ${t[1]}">${t[0]}</i></i>${base ? `<i class="dgr"><b>눌리면</b>${F(base)}~${F(Math.min(base + d.atr * 0.35, d.p))}에서 버틸 때</i>` : ''}${d.R1 ? `<i class="dgr"><b>넘으면</b>${F(d.R1)} 위에서 일봉 마감할 때</i>` : ''}${base ? `<i class="dgr"><b>손절</b>${F(base)} 아래에서 일봉 마감 (${pct(base / d.p - 1)})</i>` : ''}${good.some(q => q[1]) ? `<i class="dgr"><b>좋은 점</b>${c(good, 'hold')}</i>` : ''}${bad.some(q => q[1]) ? `<i class="dgr"><b>걸리는 점</b>${c(bad, 'hotw')}</i>` : ''}</span>`;
+}
+function dgaShow(code) {
+  const el = state.fi === SUB_FI && !state.editing && $('wl').querySelector(`li[data-code="${CSS.escape(code)}"] .bdg`);
+  if (el) el.innerHTML = badgeHtml(code);
+}
+async function dgaLoad() {
+  if (DGA.busy || state.fi !== SUB_FI || !dgaOn() || state.editing || !navigator.onLine || document.visibilityState !== 'visible' || !$('vWatch').offsetParent) return;
+  const now = Date.now(), old = c => { const x = DGA.m[c]; return !x || now - x.at > (x.cs && !x.bad ? 600e3 : 45e3); };
+  const list = [...new Set([...new Set(SHR.items.map(dgaBtc)), ...SHR.items])].filter(old);
+  if (!list.length) return;
+  DGA.busy = true;
+  for (const code of list) {
+    if (state.fi !== SUB_FI) break;
+    const was = DGA.m[code];
+    try { DGA.m[code] = { cs: (await EX[exOf(code)].candles(code, TF.find(t => t.id === '1d'))).slice(-200), at: Date.now() }; }
+    catch { DGA.m[code] = { cs: was && was.cs, bad: 1, at: Date.now() }; }
+    if (code === 'KRW-BTC' || code === 'BN:BTCUSDT') for (const k in DGA.m) DGA.m[k].h = '';
+    dgaShow(code);
+    await sleep(120);
+  }
+  DGA.busy = false;
+}
+setInterval(dgaLoad, 1500);
+$('shrNote').addEventListener('click', e => {
+  if (!e.target.closest('[data-dgadv]')) return;
+  store.set('dgAdv', dgaOn() ? '0' : '1');
+  renderWatch(); dgaLoad();
 });
 // ---------- 용어 설명: 용어 옆 '?'를 누르면 쉬운 설명이 뜸 ----------
 // [묶음, 이름, 설명 문단들, 뱃지 글자를 알아보는 규칙(있을 때만)]
@@ -6180,6 +6233,7 @@ var HELP = {
   bvol3: ['과매도·추세 폴더', '거래대금 ○배', ['거래대금이 앞 20일 평균의 몇 배인지예요. ‘3일’은 최근 3일 평균, ‘돌파일’은 추세선을 넘은 날의 값이에요.'], /거래대금 [\d.]+배/],
   bhold: ['과매도·추세 폴더', '가격 유지 · 비트보다 · 비트 하락 버팀', ['‘5일 가격 유지’는 5일 동안 3% 안에서 움직인 것, ‘7일 비트보다’는 7일 수익률이 비트코인보다 높은 것이에요.', '‘비트 하락 5일 버팀’은 최근 14일 중 비트코인이 내린 5일 동안, 합쳐서 비트코인보다 덜 내렸다는 뜻이에요.'], /가격 유지|비트보다|버팀$/],
   bpb: ['과매도·추세 폴더', '돌파 뒤 눌림 · 추격 주의', ['‘돌파 뒤 MA20 눌림’은 하락 추세선을 넘은 지 2~15일 된 코인이 일봉 MA20 근처까지 내려왔지만 아직 MA20과 추세선 위에 있다는 뜻이에요. 그 사이 한 번이라도 MA20 아래에서 마감했으면 표시하지 않아요.', '2년 기록에서 7일 뒤 성적을 같은 날 전체 코인 평균과 비교했어요. 돌파한 날 산 경우 -1.3%p, 거래가 2배 터진 돌파 -3.0%p, 돌파 뒤 10% 더 오른 걸 산 경우 -1.7%p, MA20까지 눌렸을 때 +0.3%p였어요.', '눌림이 가장 나았지만 평균보다 확실히 좋은 건 아니에요. 산다면 MA20 아래에서 마감할 때를 손절 기준으로 삼는 식으로 쓰세요.', '상승 다이버전스의 ‘두 번째 저점 근처로 다시 눌림’은 그 저점 3% 안까지 내려왔다는 뜻이에요. 기록은 평균보다 +0.4%p로 비슷했고, 저점 아래에서 마감하면 폴더에서 빠져요.'], /MA20 눌림|추격 주의|다시 눌림/],
+  dga: ['과매도·추세 폴더', 'SUBRO 폴더의 조언', ['코인마다 지금 자리, 볼 자리, 손절 기준, 좋은 점과 걸리는 점을 일봉으로 자동 계산해 붙여요. 가격이 바뀌면 따라 바뀌고, 누가 봐도 같은 기준이에요.', '‘눌리면’은 가까운 지지나 MA20 근처까지 내려왔을 때, ‘넘으면’은 최근 막혔던 고점들을 넘어 일봉이 마감했을 때 다시 볼 만하다는 뜻이에요. 손절은 그 지지나 MA20 아래에서 일봉이 마감할 때로 잡아요.', '오를 거라는 예측이 아니에요. 2년 기록에서 이런 자리의 성적은 평균과 비슷했어요. 피할 것을 거르고 크게 잃지 않는 데 쓰세요.'], /저항 가까움|받치는 자리|많이 오른 자리|중간 자리/],
   rr: ['지표', '손익비', ['저항까지 벌 폭을 지지까지 잃을 폭으로 나눈 값이에요. 2.0이면 잃을 때의 두 배를 벌 수 있는 자리라는 뜻이에요.', '저항·지지는 최근 90일 일봉에서 앞뒤 3일보다 높은 고점과 낮은 저점 가운데 지금 가격에 가까운 것이에요. 너무 가까운 자리는 평범한 흔들림에도 닿아서 빼요.', '높을수록 좋은 건 아니에요. 2년 기록에서 저항에 먼저 닿은 경우가 손익비 0.7 미만은 61%, 2 이상은 20%였고, 수수료를 빼면 어느 쪽도 평균은 손해였어요. 그래서 손익비로 코인 순위를 매기지 않아요.']],
   btrd: ['과매도·추세 폴더', '하락 추세선 돌파', ['고점들을 이은 내리막 선을 종가가 위로 넘었다는 뜻이에요. ‘10/6·11/20 고점 연결’은 어느 날 고점을 이은 선인지예요.', '넘었다가 다시 내려오는 경우도 많아요.'], /추세선|고점 연결/],
   bma20: ['과매도·추세 폴더', 'MA20 뱃지', ['일봉 20일 평균 가격과 비교한 거예요. ‘MA20 위 +5%’는 평균보다 5% 높다는 뜻, ‘MA20 돌파’는 최근 평균 위로 올라섰다는 뜻이에요.'], /^MA20/],
@@ -6285,7 +6339,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 95';
+$('ver').textContent = '버전 96';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
