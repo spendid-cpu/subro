@@ -84,18 +84,38 @@ async function getJSON(url) {
   return res.json();
 }
 
-// 중계 서버: 업비트 브라우저 한도(10초 1회)를 피함. 실패하면 이번 실행 동안은 직접 요청으로 돌아감
+// 중계 서버: 업비트 브라우저 한도(10초 1회)를 피함. 여러 번 실패하면 직접 요청으로 돌아가고, 다시 붙을 때까지 스스로 확인함
 let proxyBase = (store.get('proxy', '') || DEFAULT_PROXY).trim().replace(/\/+$/, '');
 let proxyDown = false;
 async function viaProxy(path) {
   for (let i = 0; i < 3; i++) {
-    const res = await fetch(proxyBase + '/v1' + path, { headers: { accept: 'application/json' } });
-    if (res.ok) return res.json();
-    if (res.status !== 429 && res.status < 500) throw new Error('proxy HTTP ' + res.status);
+    // 연결이 잠깐 끊긴 것(화면을 켠 직후, 와이파이와 LTE가 바뀔 때)도 다시 해 봄
+    const res = await fetch(proxyBase + '/v1' + path, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(12000) }).catch(() => null);
+    if (res && res.ok) return res.json();
+    if (res && res.status !== 429 && res.status < 500) throw Object.assign(new Error('HTTP ' + res.status), { ask: [400, 404].includes(res.status) }); // 400·404는 서버가 아니라 물어본 종목 문제
     await sleep(600 * (i + 1));
   }
   throw new Error('proxy busy');
 }
+// 끊긴 뒤 다시 붙이기: 3초 뒤부터 점점 늘려 1분마다, 화면을 켜거나 인터넷이 돌아오면 바로
+var pxT = null, pxN = 0, pxBusy = false;
+function proxyFail() {
+  if (!proxyDown) { proxyDown = true; pxN = 0; renderStatus(); }
+  if (!pxT) pxT = setTimeout(proxyProbe, Math.min(60000, 3000 * 2 ** pxN++));
+}
+async function proxyProbe() {
+  clearTimeout(pxT); pxT = null;
+  if (!proxyDown || !proxyBase || pxBusy) return !proxyDown;
+  pxBusy = true;
+  const base = proxyBase, res = await fetch(base + '/v1/ticker?markets=KRW-BTC', { cache: 'no-store', headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) }).catch(() => null);
+  pxBusy = false;
+  if (base !== proxyBase || !proxyDown) return !proxyDown;
+  if (res && res.ok) { proxyDown = false; pxN = 0; renderStatus(); loadPicks(); return true; }
+  proxyFail();
+  return false;
+}
+addEventListener('online', () => { if (proxyDown) proxyProbe(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && proxyDown) { pxN = 0; proxyProbe(); } });
 
 // 업비트 REST 요청 대기열: 한 번에 하나씩, 10.5초 간격. 새로고침해도 간격을 지키려고 마지막 요청 시각을 저장.
 let upLast = +store.get('upLast', '0') || 0;
@@ -103,7 +123,7 @@ let upChain = Promise.resolve();
 class Stale extends Error {}
 async function upbitFetch(path, opt = {}) {
   if (proxyBase && !proxyDown) {
-    try { return await viaProxy(path); } catch { proxyDown = true; renderStatus(); }
+    try { return await viaProxy(path); } catch (e) { if (e.ask) throw e; proxyFail(); }
   }
   return upbitDirect(UPBIT + path, opt);
 }
@@ -2411,7 +2431,7 @@ function renderStatus() {
     return `<button class="chip st-${S.st}" data-sock="${name}" title="${title} · ${detail}"><i aria-hidden="true"></i>${EX[name].label}${short}</button>`;
   });
   if (proxyBase) chips.push(proxyDown
-    ? '<button class="chip st-retry" data-proxy="1" title="중계 서버에 연결하지 못해 업비트에 직접 요청하고 있어요"><i aria-hidden="true"></i>중계<b>끊김</b></button>'
+    ? '<button class="chip st-retry" data-proxy="1" title="중계 서버에 연결하지 못해 업비트에 직접 요청하고 있어요. 누르면 바로 다시 연결해요"><i aria-hidden="true"></i>중계<b>끊김</b></button>'
     : '<button class="chip st-live" data-proxy="1" title="업비트 차트를 Cloudflare 중계 서버로 받고 있어요"><i aria-hidden="true"></i>중계</button>');
   const html = navigator.onLine ? chips.join('') : '<span class="chip st-offline"><i aria-hidden="true"></i>인터넷 연결이 끊겼어요</span>';
   if ($('status').innerHTML !== html) $('status').innerHTML = html;
@@ -2437,7 +2457,12 @@ function renderStatus() {
 }
 setInterval(renderStatus, 1000);
 $('status').addEventListener('click', e => {
-  if (e.target.closest('button[data-proxy]')) { openSettings(); return; }
+  if (e.target.closest('button[data-proxy]')) {
+    if (!proxyDown) { openSettings(); return; }
+    showToast('중계 서버에 다시 연결하는 중…', 2000); pxN = 0;
+    proxyProbe().then(ok => showToast(ok ? '중계 서버에 다시 연결했어요' : '아직 연결되지 않아요. 계속 다시 시도할게요', 3000));
+    return;
+  }
   const b = e.target.closest('button[data-sock]');
   if (!b) return;
   const S = sockets[b.dataset.sock];
@@ -6131,7 +6156,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 92';
+$('ver').textContent = '버전 93';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
