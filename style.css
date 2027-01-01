@@ -866,3 +866,12 @@ body.pc .mcg{grid-template-columns:repeat(3,minmax(0,1fr))}
 .dga i{font-style:normal}.dga .dgr{display:flex;flex-wrap:wrap;gap:3px 5px;align-items:center;margin-top:3px}
 #wl .dga .dgr>b{font-weight:600;color:var(--mut);font-size:11.5px;min-width:50px}.dga .dgw{color:var(--mut)}
 .picknote button[data-dgadv]{margin-left:4px;padding:3px 10px;min-height:28px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--acc);font-size:12px}
+
+/* SUBRO 폴더: 옮겨 온 표시와 종목별 조언 */
+#wl .slide:has(.dgbox){flex-wrap:wrap}#wl .slide:has(.dgbox)>.row{flex:1 0 100%;padding-bottom:4px;min-height:72px!important}
+.dgs{display:flex;flex-wrap:wrap;gap:4px;flex:1 0 100%;align-items:center}
+.bd.dgsrc{background:color-mix(in srgb,var(--sc) 18%,transparent);color:var(--sc);font-weight:700;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc) 45%,transparent)}
+.dgend{font-style:normal;font-size:11.5px;color:var(--mut);white-space:normal}
+.dgbox{flex:1 0 100%;padding:0 16px 8px calc(16px + var(--c-ava) + var(--c-gap));box-sizing:border-box;min-width:0}
+.dgtg{min-height:36px;padding:0 10px 0 0;border:0;background:none;color:var(--acc);font-size:12.5px;font-weight:600}
+.dgbox .dga{margin-top:0}

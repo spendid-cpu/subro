@@ -732,7 +732,7 @@ function renderWatch() {
           ${avatar(code)}
           ${nameCell(code)}
           ${state.editing ? '' : sparkCell(code) + priceCell(code)}
-        </button>${folder().pick || folder().look ? favBtn(code) : ''}${right}
+        </button>${folder().pick || folder().look ? favBtn(code) : ''}${right}${dgaBox(code)}
       </div>
     </li>`;
   }).join('');
@@ -758,6 +758,7 @@ function updateRow(code, prev) {
   if (sp) sp.outerHTML = sparkCell(code);
   const bd = li.querySelector('.bdg');
   if (bd) bd.innerHTML = badgeHtml(code);
+  dgaShow(code);
   const t = state.tickers[code];
   if (prev && prev.price !== t.price) {
     const b = li.querySelector('.px b');
@@ -786,6 +787,7 @@ $('wl').addEventListener('click', e => {
   const code = b.dataset.code;
   const list = favs();
   const i = list.indexOf(code);
+  if (b.dataset.act === 'dga') { dgaToggle(b.dataset.code); return; }
   switch (b.dataset.act) {
     case 'open':
       if (state.editing) return;
@@ -2804,7 +2806,7 @@ function sparkCell(code) {
 // 신호 뱃지(봉이 닫힌 것만 봄): My Cloud SR 최근 신호, RSI 과매수·과매도, 거래량 급증
 const sigCache = new Map(); // code → { key, html }
 function badgeHtml(code) {
-  return holdBadge(code) + trackBadge(code) + flagBadge(code) + pickBadge(code) + paperBadge(code) + sigBadge(code) + dgAdvice(code);
+  return holdBadge(code) + trackBadge(code) + flagBadge(code) + dgaSig(code) + pickBadge(code) + paperBadge(code) + sigBadge(code);
 }
 function sigBadge(code) {
   if (!rowOpt('badge')) return '';
@@ -3829,7 +3831,7 @@ function shrNote() {
   if (state.fi !== SUB_FI) return;
   $('shrNote').innerHTML = SHR.key ? '<b>운영자 모드</b> · 여기서 넣고 빼고 옮기면 <b>모두의 화면이 바뀌어요.</b> 길게 눌러 끌면 순서, 왼쪽으로 밀면 삭제'
     : `<b>모두가 같이 보는 목록</b>이에요${SHR.v ? ` (${trkWhen(SHR.v)} 변경)` : ''}. 사라는 뜻은 아니에요. ☆를 누르면 내 폴더에 담겨요.`;
-  $('shrNote').innerHTML += ` <button type="button" data-dgadv aria-pressed="${dgaOn()}">조언 ${dgaOn() ? '접기' : '펼치기'}</button>`;
+  $('shrNote').innerHTML += ` <button type="button" data-dgadv>조언 모두 ${dgaAll() ? '접기' : '펼치기'}</button>`;
 }
 function shrInfo(msg) {
   $('shrLogin').hidden = !!SHR.key; $('shrOut').hidden = !SHR.key;
@@ -6119,10 +6121,34 @@ $('dgDlg').addEventListener('click', e => {
   }
 });
 
-// ---------- SUBRO 폴더: 코인마다 진단을 줄 아래에 붙임. 일봉은 10분마다 새로 받고, 가격이 바뀌면 그때그때 다시 계산 ----------
-var DGA = { m: {}, busy: false };
-const dgaOn = () => store.get('dgAdv', '1') !== '0';
+// ---------- SUBRO 폴더: 과매도·추세·상다 폴더에서 보이던 표시를 그대로 붙이고, 조언은 종목마다 펼쳐 봄 ----------
+// 자동 폴더 목록과 상관없이 코인마다 같은 조건으로 직접 확인하므로, 거래대금이 줄어 자동 폴더에서 빠진 코인도 표시가 남음
+var DGA = { m: {}, busy: false, open: new Set() };
+try { const a = JSON.parse(store.get('dgOpen', '[]')); if (Array.isArray(a)) DGA.open = new Set(a.filter(c => CODE_RE.test(c))); } catch {}
+store.del('dgAdv');
+const dgaAll = () => SHR.items.length > 0 && SHR.items.every(c => DGA.open.has(c));
 const dgaBtc = code => (exOf(code) === 'binance' ? 'BN:BTCUSDT' : 'KRW-BTC');
+function dgaSig(code) {
+  if (!DGA || state.fi !== SUB_FI || state.editing || !code.startsWith('KRW-')) return '';
+  const b = pkDay[code], t = state.tickers[code];
+  if (!b || b.d !== utcDay() || !t || !(t.price > 0)) return '';
+  const x = DGA.m[code] || (DGA.m[code] = {});
+  if (x.s != null && Date.now() - x.st < 4000) return x.s;
+  const k = pkDay['KRW-BTC'], bp = state.tickers['KRW-BTC']?.price, btc = code !== 'KRW-BTC' && k && bp ? [...k.c, bp] : null, v = t.turnover || 0, out = [];
+  const put = (n, c, w) => { if (w) out.push(`<span class="dgs"><i class="bd dgsrc" style="--sc:${c}">${n}</i>${w.tags.map(q => `<i class="bd ${q[1]}">${q[0]}</i>`).join('')}</span>`); };
+  try {
+    put('상다', '#b6f03c', dvfWhy(b, t.price, v, t.high, t.low));
+    put('추세돌파', '#5fe0ba', trdWhy(b, t.price, v, t.low));
+    put('과매도', '#7fb2ff', lowWhy(b, t.price, v, btc));
+  } catch (e) { console.warn('신호 확인', e); }
+  x.st = Date.now();
+  // 조건이 끝난 코인은 최근 7일 안에 자동 폴더에서 빠진 이유를 대신 보여 줌(이 기기의 기록)
+  if (!out.length) for (const [q, n] of [['dvg', '상다'], ['trd', '추세돌파'], ['low', '과매도']]) {
+    const o = PLOG[q] && PLOG[q].out.find(z => z.c === code && Date.now() - z.t < PL_KEEP);
+    if (o) { out.push(`<span class="dgs"><i class="bd dgsrc" style="--sc:#8b93a3">${n} 끝남</i><i class="dgend">${esc(o.r)}</i></span>`); break; }
+  }
+  return x.s = out.join('');
+}
 // 지금 자리를 한 마디로. 좋고 나쁨의 예측이 아니라 위치 설명
 function dgaSpot(d) {
   const g = d.p / d.m20 - 1, base = Math.max(d.S || 0, d.m20 < d.p - d.atr * 0.7 ? d.m20 : 0) || null;
@@ -6130,9 +6156,9 @@ function dgaSpot(d) {
   return { t, base: base && base / d.p > 0.75 ? base : null };
 }
 function dgAdvice(code) {
-  if (!DGA || state.fi !== SUB_FI || state.editing || !dgaOn()) return '';
+  if (!DGA.open.has(code)) return '';
   const x = DGA.m[code], p = state.tickers[code]?.price;
-  if (!x || !x.cs) return `<span class="dga"><i class="dgw">${x ? '일봉을 받지 못했어요. 곧 다시 해 볼게요' : '진단하는 중…'}</i></span>`;
+  if (!x || !x.cs) return `<span class="dga"><i class="dgw">${x && x.bad ? '일봉을 받지 못했어요. 곧 다시 해 볼게요' : '진단하는 중…'}</i></span>`;
   if (x.h && Date.now() - x.t < 4000) return x.h;
   const d = dgCalc(x.cs, p || x.cs[x.cs.length - 1].close, DGA.m[dgaBtc(code)]?.cs);
   x.t = Date.now();
@@ -6140,32 +6166,56 @@ function dgAdvice(code) {
   const F = v => fmtP(code, tickRound(code, v)), { t, base } = dgaSpot(d), { good, bad } = dgPoints(code, d), c = (a, k) => a.filter(q => q[1]).map(q => `<i class="bd ${k}">${esc(q[1])}</i>`).join('');
   return x.h = `<span class="dga"><i class="dgr"><i class="bd ${t[1]}">${t[0]}</i></i>${base ? `<i class="dgr"><b>눌리면</b>${F(base)}~${F(Math.min(base + d.atr * 0.35, d.p))}에서 버틸 때</i>` : ''}${d.R1 ? `<i class="dgr"><b>넘으면</b>${F(d.R1)} 위에서 일봉 마감할 때</i>` : ''}${base ? `<i class="dgr"><b>손절</b>${F(base)} 아래에서 일봉 마감 (${pct(base / d.p - 1)})</i>` : ''}${good.some(q => q[1]) ? `<i class="dgr"><b>좋은 점</b>${c(good, 'hold')}</i>` : ''}${bad.some(q => q[1]) ? `<i class="dgr"><b>걸리는 점</b>${c(bad, 'hotw')}</i>` : ''}</span>`;
 }
+function dgaBox(code) {
+  if (!DGA || state.fi !== SUB_FI || state.editing) return '';
+  const on = DGA.open.has(code);
+  return `<div class="dgbox${on ? ' on' : ''}"><button class="dgtg" data-act="dga" data-code="${esc(code)}" aria-expanded="${on}" aria-label="${esc(labelOf(code))} 조언 ${on ? '접기' : '펼치기'}">조언 ${on ? '접기 ▴' : '펼치기 ▾'}</button><div class="dgc">${dgAdvice(code)}</div></div>`;
+}
 function dgaShow(code) {
-  const el = state.fi === SUB_FI && !state.editing && $('wl').querySelector(`li[data-code="${CSS.escape(code)}"] .bdg`);
-  if (el) el.innerHTML = badgeHtml(code);
+  if (state.fi !== SUB_FI || state.editing || !DGA.open.has(code)) return;
+  const el = $('wl').querySelector(`li[data-code="${CSS.escape(code)}"] .dgc`), h = dgAdvice(code);
+  if (el && el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; }
+}
+function dgaSave() { store.set('dgOpen', JSON.stringify([...DGA.open].slice(-100))); shrNote(); }
+function dgaToggle(code) {
+  if (!DGA.open.delete(code)) DGA.open.add(code);
+  const el = $('wl').querySelector(`li[data-code="${CSS.escape(code)}"] .dgbox`);
+  if (el) { el.outerHTML = dgaBox(code); $('wl').querySelector(`li[data-code="${CSS.escape(code)}"] .dgtg`)?.focus({ preventScroll: true }); }
+  dgaSave(); dgaLoad();
 }
 async function dgaLoad() {
-  if (DGA.busy || state.fi !== SUB_FI || !dgaOn() || state.editing || !navigator.onLine || document.visibilityState !== 'visible' || !$('vWatch').offsetParent) return;
-  const now = Date.now(), old = c => { const x = DGA.m[c]; return !x || now - x.at > (x.cs && !x.bad ? 600e3 : 45e3); };
-  const list = [...new Set([...new Set(SHR.items.map(dgaBtc)), ...SHR.items])].filter(old);
-  if (!list.length) return;
+  if (DGA.busy || state.fi !== SUB_FI || state.editing || !navigator.onLine || document.visibilityState !== 'visible' || !$('vWatch').offsetParent) return;
+  const now = Date.now(), d0 = utcDay();
+  // 표시용 일봉(하루 한 번)과 조언용 일봉(펼친 코인만 10분마다)
+  const sig = proxyBase && !proxyDown ? [...new Set(['KRW-BTC', ...SHR.items.filter(c => c.startsWith('KRW-'))])].filter(c => pkDay[c]?.d !== d0 && !(now - (DGA.m[c]?.sf || 0) < 45e3)) : [];
+  const op = SHR.items.filter(c => DGA.open.has(c)), old = c => { const x = DGA.m[c]; return !x || !x.at || now - x.at > (x.cs && !x.bad ? 600e3 : 45e3); };
+  const adv = [...new Set([...op.map(dgaBtc), ...op])].filter(old);
+  if (!sig.length && !adv.length) return;
   DGA.busy = true;
-  for (const code of list) {
-    if (state.fi !== SUB_FI) break;
-    const was = DGA.m[code];
-    try { DGA.m[code] = { cs: (await EX[exOf(code)].candles(code, TF.find(t => t.id === '1d'))).slice(-200), at: Date.now() }; }
-    catch { DGA.m[code] = { cs: was && was.cs, bad: 1, at: Date.now() }; }
-    if (code === 'KRW-BTC' || code === 'BN:BTCUSDT') for (const k in DGA.m) DGA.m[k].h = '';
-    dgaShow(code);
-    await sleep(120);
-  }
-  DGA.busy = false;
+  try {
+    for (const code of adv) {
+      if (state.fi !== SUB_FI) break;
+      const x = DGA.m[code] || (DGA.m[code] = {});
+      try { x.cs = (await EX[exOf(code)].candles(code, TF.find(t => t.id === '1d'))).slice(-200); x.bad = 0; } catch { x.bad = 1; }
+      x.at = Date.now(); x.h = '';
+      if (code === dgaBtc(code)) for (const k in DGA.m) DGA.m[k].h = '';
+      dgaShow(code);
+      await sleep(120);
+    }
+    for (const code of sig) {
+      if (state.fi !== SUB_FI) break;
+      try { await pkBars(code); } catch { (DGA.m[code] || (DGA.m[code] = {})).sf = Date.now(); continue; }
+      if (DGA.m[code]) DGA.m[code].s = null;
+      const el = !state.editing && state.fi === SUB_FI && $('wl').querySelector(`li[data-code="${CSS.escape(code)}"] .bdg`);
+      if (el) el.innerHTML = badgeHtml(code);
+    }
+  } finally { DGA.busy = false; }
 }
 setInterval(dgaLoad, 1500);
 $('shrNote').addEventListener('click', e => {
   if (!e.target.closest('[data-dgadv]')) return;
-  store.set('dgAdv', dgaOn() ? '0' : '1');
-  renderWatch(); dgaLoad();
+  if (dgaAll()) SHR.items.forEach(c => DGA.open.delete(c)); else SHR.items.forEach(c => DGA.open.add(c));
+  dgaSave(); renderWatch(); dgaLoad();
 });
 // ---------- 용어 설명: 용어 옆 '?'를 누르면 쉬운 설명이 뜸 ----------
 // [묶음, 이름, 설명 문단들, 뱃지 글자를 알아보는 규칙(있을 때만)]
@@ -6233,7 +6283,7 @@ var HELP = {
   bvol3: ['과매도·추세 폴더', '거래대금 ○배', ['거래대금이 앞 20일 평균의 몇 배인지예요. ‘3일’은 최근 3일 평균, ‘돌파일’은 추세선을 넘은 날의 값이에요.'], /거래대금 [\d.]+배/],
   bhold: ['과매도·추세 폴더', '가격 유지 · 비트보다 · 비트 하락 버팀', ['‘5일 가격 유지’는 5일 동안 3% 안에서 움직인 것, ‘7일 비트보다’는 7일 수익률이 비트코인보다 높은 것이에요.', '‘비트 하락 5일 버팀’은 최근 14일 중 비트코인이 내린 5일 동안, 합쳐서 비트코인보다 덜 내렸다는 뜻이에요.'], /가격 유지|비트보다|버팀$/],
   bpb: ['과매도·추세 폴더', '돌파 뒤 눌림 · 추격 주의', ['‘돌파 뒤 MA20 눌림’은 하락 추세선을 넘은 지 2~15일 된 코인이 일봉 MA20 근처까지 내려왔지만 아직 MA20과 추세선 위에 있다는 뜻이에요. 그 사이 한 번이라도 MA20 아래에서 마감했으면 표시하지 않아요.', '2년 기록에서 7일 뒤 성적을 같은 날 전체 코인 평균과 비교했어요. 돌파한 날 산 경우 -1.3%p, 거래가 2배 터진 돌파 -3.0%p, 돌파 뒤 10% 더 오른 걸 산 경우 -1.7%p, MA20까지 눌렸을 때 +0.3%p였어요.', '눌림이 가장 나았지만 평균보다 확실히 좋은 건 아니에요. 산다면 MA20 아래에서 마감할 때를 손절 기준으로 삼는 식으로 쓰세요.', '상승 다이버전스의 ‘두 번째 저점 근처로 다시 눌림’은 그 저점 3% 안까지 내려왔다는 뜻이에요. 기록은 평균보다 +0.4%p로 비슷했고, 저점 아래에서 마감하면 폴더에서 빠져요.'], /MA20 눌림|추격 주의|다시 눌림/],
-  dga: ['과매도·추세 폴더', 'SUBRO 폴더의 조언', ['코인마다 지금 자리, 볼 자리, 손절 기준, 좋은 점과 걸리는 점을 일봉으로 자동 계산해 붙여요. 가격이 바뀌면 따라 바뀌고, 누가 봐도 같은 기준이에요.', '‘눌리면’은 가까운 지지나 MA20 근처까지 내려왔을 때, ‘넘으면’은 최근 막혔던 고점들을 넘어 일봉이 마감했을 때 다시 볼 만하다는 뜻이에요. 손절은 그 지지나 MA20 아래에서 일봉이 마감할 때로 잡아요.', '오를 거라는 예측이 아니에요. 2년 기록에서 이런 자리의 성적은 평균과 비슷했어요. 피할 것을 거르고 크게 잃지 않는 데 쓰세요.'], /저항 가까움|받치는 자리|많이 오른 자리|중간 자리/],
+  dga: ['과매도·추세 폴더', 'SUBRO 폴더의 표시와 조언', ['‘상다’ ‘추세돌파’ ‘과매도’ 줄은 그 자동 폴더에서 보이던 표시예요. SUBRO로 옮겨도 조건에 맞는 동안 그대로 따라와요. 조건이 끝나면 사라지고, 이 기기에 기록이 있으면 왜 끝났는지 적어요.', '‘조언 펼치기’를 누르면 코인마다 지금 자리, 볼 자리, 손절 기준, 좋은 점과 걸리는 점을 일봉으로 자동 계산해 붙여요. 가격이 바뀌면 따라 바뀌고, 누가 봐도 같은 기준이에요.', '‘눌리면’은 가까운 지지나 MA20 근처까지 내려왔을 때, ‘넘으면’은 최근 막혔던 고점들을 넘어 일봉이 마감했을 때 다시 볼 만하다는 뜻이에요. 손절은 그 지지나 MA20 아래에서 일봉이 마감할 때로 잡아요.', '오를 거라는 예측이 아니에요. 2년 기록에서 이런 자리의 성적은 평균과 비슷했어요. 피할 것을 거르고 크게 잃지 않는 데 쓰세요.'], /저항 가까움|받치는 자리|많이 오른 자리|중간 자리/],
   rr: ['지표', '손익비', ['저항까지 벌 폭을 지지까지 잃을 폭으로 나눈 값이에요. 2.0이면 잃을 때의 두 배를 벌 수 있는 자리라는 뜻이에요.', '저항·지지는 최근 90일 일봉에서 앞뒤 3일보다 높은 고점과 낮은 저점 가운데 지금 가격에 가까운 것이에요. 너무 가까운 자리는 평범한 흔들림에도 닿아서 빼요.', '높을수록 좋은 건 아니에요. 2년 기록에서 저항에 먼저 닿은 경우가 손익비 0.7 미만은 61%, 2 이상은 20%였고, 수수료를 빼면 어느 쪽도 평균은 손해였어요. 그래서 손익비로 코인 순위를 매기지 않아요.']],
   btrd: ['과매도·추세 폴더', '하락 추세선 돌파', ['고점들을 이은 내리막 선을 종가가 위로 넘었다는 뜻이에요. ‘10/6·11/20 고점 연결’은 어느 날 고점을 이은 선인지예요.', '넘었다가 다시 내려오는 경우도 많아요.'], /추세선|고점 연결/],
   bma20: ['과매도·추세 폴더', 'MA20 뱃지', ['일봉 20일 평균 가격과 비교한 거예요. ‘MA20 위 +5%’는 평균보다 5% 높다는 뜻, ‘MA20 돌파’는 최근 평균 위로 올라섰다는 뜻이에요.'], /^MA20/],
@@ -6339,7 +6389,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 96';
+$('ver').textContent = '버전 97';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
