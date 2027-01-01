@@ -4515,7 +4515,7 @@ function srLevels(cs, w = 3) {
   for (const x of out) { const f = fib.slice().sort((u, v) => Math.abs(u[1] - x.p) - Math.abs(v[1] - x.p))[0]; if (Math.abs(f[1] - x.p) <= a * 0.35) x.f = f[0]; }
   // 두 번 돌아선 자리가 모자란 쪽을 채울 후보: 피보나치 자리와 60일 고점·저점
   const more = [...fib.map(f => ({ p: f[1], t: '피보 ' + f[0] })), { p: hi, t: '60일 고점' }, { p: lo, t: '60일 저점' }].map(x => ({ ...x, lo: x.p, hi: x.p, n: 0 }));
-  return { atr: a, list: out, more };
+  return { atr: a, list: out, more, cs: cs.slice(-40) };
 }
 // 지금 가격 위아래로 n개씩: 가까운 것부터 고르되 피보나치와 겹친 가장 가까운 자리는 꼭 넣음. 서로 너무 붙은 자리는 하나만
 function srNear(L, price, n) {
@@ -4526,6 +4526,20 @@ function srNear(L, price, n) {
   };
   return [...pick(1), ...pick(-1)];
 }
+// 역할이 바뀐 자리: 닷새 넘게 한쪽에 있다가 20일 안에 일봉 종가가 반대로 넘어가 그대로 있는 선. s 1이면 깨진 지지(이제 저항), -1이면 뚫은 저항(이제 지지)
+// 오늘 봉은 마감 전이라 now로 따로 알림. 2년 기록(깨진 지지 5천여 번)으로 재 보니 이런 선이 아무 선보다 더 잘 막지는 않았고(72% 대 74%),
+// 다음 자리로 먼저 간 비율도 같은 날 다른 코인의 같은 거리와 같았음(58% 대 59%) → 위치를 읽는 데만 씀
+function srFlip(cs, L, price) {
+  const n = cs.length - 1, sd = i => (cs[i].close >= L ? 1 : -1);
+  if (n < 10) return null;
+  const held = i => { let k = 0; while (i - k >= 0 && k < 5 && sd(i - k) === sd(i)) k++; return k >= 5; };
+  const now = price >= L ? 1 : -1, last = sd(n - 1);
+  if (now !== last) return held(n - 1) ? { s: -now, d: 0, now: true } : null;
+  let i = n - 1;
+  while (i > 0 && n - i < 20 && sd(i - 1) === last) i--;
+  return i > 0 && sd(i - 1) !== last && held(i - 1) ? { s: -last, d: n - i } : null;
+}
+const flipTxt = f => (f.now ? (f.s > 0 ? '지지 깨는 중(마감 전)' : '저항 넘는 중(마감 전)') : f.s > 0 ? '깨진 지지' : '뚫은 저항');
 var LV = { map: {}, busy: {} };
 async function lvLoad(code) {
   const x = LV.map[code];
@@ -4540,7 +4554,7 @@ async function lvLoad(code) {
 const lvPrice = code => { const t = state.tickers[code], l = state.candles[state.candles.length - 1]; return (t && t.price) || (l && l.close) || 0; };
 function lvNow(code) {
   const x = LV.map[code], p = lvPrice(code);
-  return isOn('lv') && x && x.L && p ? srNear(x.L, p, pv('lv', 'n')).map(v => ({ ...v, d: v.p / p - 1 })) : [];
+  return isOn('lv') && x && x.L && p ? srNear(x.L, p, pv('lv', 'n')).map(v => ({ ...v, d: v.p / p - 1, fl: v.n ? srFlip(x.L.cs, v.p, p) : null })) : [];
 }
 const LV_C = { 1: '#ff9fb8', '-1': '#5fe0c0' };
 class SrLines {
@@ -4566,7 +4580,7 @@ class SrLines {
         continue; }
         if (seen.some(q => Math.abs(q - y) < 16)) continue;
         seen.push(y);
-        const s = `${x.s > 0 ? '저항' : '지지'} ${pct(x.d)} · ${x.t || x.n + '번'}${x.f ? ` + 피보 ${x.f}` : ''}`, w = g.measureText(s).width + 8 * hr, h = 15 * vr, lx = 6 * hr;
+        const s = `${x.s > 0 ? '저항' : '지지'} ${pct(x.d)} · ${x.fl ? flipTxt(x.fl) : x.t || x.n + '번'}${x.f ? ` + 피보 ${x.f}` : ''}`, w = g.measureText(s).width + 8 * hr, h = 15 * vr, lx = 6 * hr;
         g.globalAlpha = 1; g.setLineDash([]); g.fillStyle = 'rgba(14,17,22,.82)'; g.fillRect(lx, cy - h / 2, w, h);
         g.fillStyle = LV_C[x.s]; g.fillText(s, lx + 4 * hr, cy + vr / 2);
       }
@@ -6030,17 +6044,29 @@ function dgCalc(cs, p, btc) {
   let a = 0;
   for (let i = n - 14; i < n; i++) a += (Math.max(cs[i].high, cs[i - 1].close) - Math.min(cs[i].low, cs[i - 1].close)) / 14;
   // 앞뒤 3일보다 높은 고점·낮은 저점(최근 90일). 너무 가까운 자리는 평범한 흔들림에도 닿아서 뺌
-  let R = Infinity, S = 0;
+  let R = Infinity, S = 0, fl = null;
+  const cand = [];
   const up = []; // 지금 위에 있고 그 뒤로 종가가 아직 넘지 못한 고점들. '넘으면'에 쓰는 자리는 가장 가까운 고점 무리의 맨 위
   for (let i = Math.max(3, n - 90); i + 3 < n; i++) {
     const w = cs.slice(i - 3, i + 4);
+    if (w.every(x => x.low >= cs[i].low)) cand.push([cs[i].low, 1]);
+    if (w.every(x => x.high <= cs[i].high)) cand.push([cs[i].high, -1]);
     if (cs[i].high > p + a * 0.1 && w.every(x => x.high <= cs[i].high) && cs.slice(i + 1, n).every(x => x.close <= cs[i].high)) up.push(cs[i].high);
     if (cs[i].high > p + a / 2 && cs[i].high < R && w.every(x => x.high <= cs[i].high)) R = cs[i].high;
     if (cs[i].low < p - a * 0.7 && cs[i].low > S && w.every(x => x.low >= cs[i].low)) S = cs[i].low;
   }
   const v = cs.slice(Math.max(0, n - 20), n).map(x => x.volume * x.close).sort((x, y) => x - y), b = btc && btc.length > 30 ? btc[btc.length - 1].close / btc[btc.length - 31].close - 1 : null;
+  // 가장 최근에 역할이 바뀐 자리(깨진 저점 또는 넘어선 고점). 같은 날이면 지금 가격에 가까운 것
+  for (const [L, s] of cand) { const q = srFlip(cs, L, p); if (q && q.s === s && Math.abs(L - p) < a * 3 && (!fl || q.d < fl.d || (q.d === fl.d && Math.abs(L - p) < Math.abs(fl.p - p)))) fl = { ...q, p: L }; }
   const u0 = Math.min(...up), R1 = up.length ? Math.max(...up.filter(x => x <= u0 + a * 0.35)) : null;
-  return { p, R1, atr: a, m20: ma(20), m60: ma(60), rsi: rsi(c, 14)[c.length - 1], R: R < Infinity ? R : null, S: S || null, rr: R < Infinity && S ? (R - p) / (p - S) : null, v: v[v.length >> 1] || 0, r30: p / c[c.length - 31] - 1, b30: b };
+  return { p, fl, R1, atr: a, m20: ma(20), m60: ma(60), rsi: rsi(c, 14)[c.length - 1], R: R < Infinity ? R : null, S: S || null, rr: R < Infinity && S ? (R - p) / (p - S) : null, v: v[v.length >> 1] || 0, r30: p / c[c.length - 31] - 1, b30: b };
+}
+// '지지 11.2 깨짐(2일 전) → 이제 저항 · 다음 지지 9.95'
+function dgFlip(code, d) {
+  const f = d.fl, F = v => fmtP(code, v);
+  if (!f) return '';
+  const nx = f.s > 0 ? d.S : d.R1 || d.R, a = f.s > 0 ? '지지' : '저항', b = f.s > 0 ? '저항' : '지지';
+  return (f.now ? `${a} ${F(f.p)}을 오늘 ${f.s > 0 ? '깨는' : '넘는'} 중(마감 전)` : `${a} ${F(f.p)} ${f.s > 0 ? '깨짐' : '넘음'}(${f.d}일 전) → 이제 ${b}`) + (nx ? ` · 다음 ${a} ${F(nx)}` : '');
 }
 function dgPoints(code, d) {
   const good = [], bad = [], sp = supOf(code), cap = capKrw(code), f = FLAG.map[code], u = nextUnlock(code), won = d.v * (exOf(code) === 'binance' ? usdtKrw() : 1), P = r => `${r >= 0 ? '+' : ''}${(r * 100).toFixed(Math.abs(r) < 0.1 ? 1 : 0)}%`;
@@ -6075,6 +6101,7 @@ function dgRender() {
   const { good, bad } = dgPoints(code, d), li = (a, c) => `<ul class="dgl ${c}">${a.map(x => `<li>${esc(x[0])}</li>`).join('')}</ul>`, hit = d.rr == null ? 0 : DG_HIT.find(x => d.rr < x[0])[1];
   $('dgTop').innerHTML = `<div class="dgnum"><span>지금 <b>${F(d.p)}</b></span><span>저항 <b>${d.R ? F(d.R) : '없음'}</b>${d.R ? `<em class="up">${P(d.R)}</em>` : ''}</span><span>지지 <b>${d.S ? F(d.S) : '없음'}</b>${d.S ? `<em class="down">${P(d.S)}</em>` : ''}</span><span>손익비 ${qm('rr')} <b>${d.rr == null ? '-' : d.rr.toFixed(1)}</b></span></div>`
     + (hit ? `<p class="hint3">업비트 2년 기록에서 손익비가 비슷할 때 30일 안에 저항에 먼저 닿은 경우는 <b>${hit}%</b>였어요. 손익비가 커도 평균 성적이 더 좋지는 않았어요.</p>` : `<p class="hint3">최근 90일 안에 ${d.R ? '아래쪽에 지지로' : d.S ? '위쪽에 저항으로' : '저항·지지로'} 볼 자리가 없어 손익비를 계산하지 않았어요.</p>`)
+    + (dgFlip(code, d) ? `<p class="hint3"><b>바뀐 자리</b> ${dgFlip(code, d)}</p>` : '')
     + `<h3>좋은 점 <small>${good.length}개</small></h3>${good.length ? li(good, 'g') : '<p class="hint3">눈에 띄는 좋은 점이 없어요.</p>'}<h3>걸리는 점 <small>${bad.length}개</small></h3>${bad.length ? li(bad, 'b') : '<p class="hint3">눈에 띄는 문제가 없어요.</p>'}`;
   $('dgStops').innerHTML = dgStops(d).map(([t, v]) => `<button type="button" data-dgstop="${v}">${t}<small>${F(v)}</small></button>`).join('');
   $('dgAl').hidden = !d.R && !d.S;
@@ -6176,7 +6203,7 @@ function dgAdvice(code) {
   x.t = Date.now();
   if (!d) return x.h = '<span class="dga"><i class="dgw">상장한 지 얼마 안 돼 아직 진단할 수 없어요 (일봉 30개부터)</i></span>';
   const F = v => fmtP(code, tickRound(code, v)), { t, base } = dgaSpot(d), { good, bad } = dgPoints(code, d), c = (a, k) => a.filter(q => q[1]).map(q => `<i class="bd ${k}">${esc(q[1])}</i>`).join('');
-  return x.h = `<span class="dga"><i class="dgr"><i class="bd ${t[1]}">${t[0]}</i></i>${base ? `<i class="dgr"><b>눌리면</b>${F(base)}~${F(Math.min(base + d.atr * 0.35, d.p))}에서 버틸 때</i>` : ''}${d.R1 ? `<i class="dgr"><b>넘으면</b>${F(d.R1)} 위에서 일봉 마감할 때</i>` : ''}${base ? `<i class="dgr"><b>손절</b>${F(base)} 아래에서 일봉 마감 (${pct(base / d.p - 1)})</i>` : ''}${good.some(q => q[1]) ? `<i class="dgr"><b>좋은 점</b>${c(good, 'hold')}</i>` : ''}${bad.some(q => q[1]) ? `<i class="dgr"><b>걸리는 점</b>${c(bad, 'hotw')}</i>` : ''}</span>`;
+  return x.h = `<span class="dga"><i class="dgr"><i class="bd ${t[1]}">${t[0]}</i></i>${dgFlip(code, d) ? `<i class="dgr"><b>바뀐 자리</b>${dgFlip(code, d)}</i>` : ''}${base ? `<i class="dgr"><b>눌리면</b>${F(base)}~${F(Math.min(base + d.atr * 0.35, d.p))}에서 버틸 때</i>` : ''}${d.R1 ? `<i class="dgr"><b>넘으면</b>${F(d.R1)} 위에서 일봉 마감할 때</i>` : ''}${base ? `<i class="dgr"><b>손절</b>${F(base)} 아래에서 일봉 마감 (${pct(base / d.p - 1)})</i>` : ''}${good.some(q => q[1]) ? `<i class="dgr"><b>좋은 점</b>${c(good, 'hold')}</i>` : ''}${bad.some(q => q[1]) ? `<i class="dgr"><b>걸리는 점</b>${c(bad, 'hotw')}</i>` : ''}</span>`;
 }
 function dgaBox(code) {
   if (!DGA || state.fi !== SUB_FI || state.editing) return '';
@@ -6242,7 +6269,7 @@ var HELP = {
   vwap: ['지표', 'VWAP(거래량 가중 평균가)', ['오늘 거래된 가격을 거래량까지 따져 평균 낸 값이에요. 오늘 산 사람들의 평균 가격에 가까워요.', '가격이 위에 있으면 오늘 산 사람들이 평균적으로 이익, 아래면 손해인 셈이에요. 매일 오전 9시에 새로 시작해요.']],
   csr: ['지표', 'My Cloud SR', ['빠른·느린 평균선 사이를 구름으로 칠하고, 가격이 구름까지 되돌아왔을 때 롱·숏 신호를 표시해요. 구름이 초록이면 상승, 빨강이면 하락 쪽이에요.', '위에 나오는 거래 수·승률·R은 지금 불러온 봉으로 지나간 신호를 계산한 값이에요. R은 손절 폭의 몇 배를 벌었는지예요. 앞으로도 그럴 거라는 뜻은 아니에요.']],
   vp: ['지표', '매물대(볼륨 프로파일)', ['지금 화면에 보이는 기간에 어느 가격에서 많이 거래됐는지를 오른쪽 가로 막대로 보여 줘요. 막대가 길수록 그 가격에서 거래가 많았던 거예요. 빨강은 오른 봉, 파랑은 내린 봉의 거래량이에요.', '노란 점선은 가장 많이 거래된 가격이에요. 진한 막대는 거래의 약 70%가 몰린 핵심 구간이에요.', '두꺼운 매물대가 지금 가격 위에 있으면 본전에 팔려는 물량이 나올 수 있어 저항, 아래에 있으면 받쳐 주는 지지로 보는 사람이 많아요. 꼭 막히거나 받쳐 주는 건 아니에요.', '차트를 옮기거나 확대하면 보이는 구간으로 다시 계산해요. 봉의 거래량을 저가~고가에 고르게 나눈 어림값이에요.']],
-  lv: ['지표', '주요 지지·저항', ['최근 200일 일봉에서 가격이 두 번 이상 돌아선 자리예요. 지금 가격 위에 있으면 저항(분홍), 아래에 있으면 지지(초록)예요. ‘저항 +3.2% · 4번’은 3.2% 위에 네 번 돌아선 자리가 있다는 뜻이에요.', '굵은 실선과 ‘피보 0.618’은 피보나치 자리와 겹친 곳이에요. 최근 60일의 고점과 저점 사이를 0.236·0.382·0.5·0.618·0.786 비율로 나눈 가격이에요. 겹치지 않은 자리는 옅은 점선이에요. 두 번 돌아선 자리가 모자라면 피보나치 자리나 60일 고점·저점으로 채워요.', '업비트 코인 2년 기록에서 겹친 자리는 지지 47%, 저항 48%가 버텼어요. 아무 가격이나 찍었을 때(43%, 45%)보다 조금 나았어요. 겹치지 않은 자리는 차이가 거의 없었어요.', '겹친 자리도 절반 넘게 뚫렸으니 닿았다고 바로 사라는 뜻은 아니에요. 손절이나 목표 가격을 정할 때 참고하세요.']],
+  lv: ['지표', '주요 지지·저항', ['최근 200일 일봉에서 가격이 두 번 이상 돌아선 자리예요. 지금 가격 위에 있으면 저항(분홍), 아래에 있으면 지지(초록)예요. ‘저항 +3.2% · 4번’은 3.2% 위에 네 번 돌아선 자리가 있다는 뜻이에요.', '지지를 일봉 종가로 깨고 내려가면 그 선은 ‘깨진 지지’라고 적힌 저항이 되고, 한 칸 아래 자리가 다음 지지로 나와요. 저항을 뚫고 올라가면 반대로 ‘뚫은 저항’이 지지가 돼요. 슈퍼트렌드가 위아래로 뒤집히는 것과 비슷해요. 오늘 봉이 끝나기 전에는 되돌아올 수 있어 ‘마감 전’이라고 적어요.', '다음 자리는 참고할 위치이지 꼭 간다는 목표가 아니에요. 2년 기록에서 지지가 깨진 뒤 다음 자리에 먼저 닿은 경우는 58%였지만, 같은 날 다른 코인에서 같은 거리를 재도 59%였어요.', '굵은 실선과 ‘피보 0.618’은 피보나치 자리와 겹친 곳이에요. 최근 60일의 고점과 저점 사이를 0.236·0.382·0.5·0.618·0.786 비율로 나눈 가격이에요. 겹치지 않은 자리는 옅은 점선이에요. 두 번 돌아선 자리가 모자라면 피보나치 자리나 60일 고점·저점으로 채워요.', '업비트 코인 2년 기록에서 겹친 자리는 지지 47%, 저항 48%가 버텼어요. 아무 가격이나 찍었을 때(43%, 45%)보다 조금 나았어요. 겹치지 않은 자리는 차이가 거의 없었어요.', '겹친 자리도 절반 넘게 뚫렸으니 닿았다고 바로 사라는 뜻은 아니에요. 손절이나 목표 가격을 정할 때 참고하세요.']],
   lvpush: ['지표', '겹친 지지·저항 도착 알림', ['변곡 자리와 피보나치가 겹친 가격(차트의 굵은 실선)에 가까워지면 휴대폰으로 알려 줘요. 앱을 꺼 둬도 와요.', '하루 평균 움직임의 20% 안까지 다가오면 울려요. 같은 자리는 24시간에 한 번만 울리고, 여러 코인이 한꺼번에 도착하면 하나로 묶어요. 켤 때 이미 가까이 있던 자리는 울리지 않아요.', '내가 만든 폴더와 SUBRO 폴더에 있는 업비트 코인을 50개까지 지켜봐요. 바이낸스 선물은 아직 안 돼요.', '차트를 한번 볼 때라는 뜻이지 사라는 신호가 아니에요. 2년 기록에서 겹친 자리도 절반 넘게 뚫렸어요.']],
   dvg: ['지표', 'RSI 다이버전스', ['가격과 RSI가 서로 다른 방향으로 가는 자리예요. 두 저점(고점)을 선으로 이어 보여 줘요.', '연두색 상승 다이버전스: 가격은 더 내려갔는데 RSI 저점은 올라간 경우예요. 내리는 힘이 약해졌다고 봐요. 주황색 하락 다이버전스: 가격은 더 올랐는데 RSI 고점은 낮아진 경우예요. 오르는 힘이 약해졌다고 봐요.', '저점인지는 뒤에 5봉이 더 나와야 알 수 있어서 그만큼 늦게 표시돼요. 대신 한 번 나온 선은 보통 나중에 바뀌지 않아요. RSI 지표를 켜면 RSI 창에도 같은 선이 보여요.', '업비트 원화 코인의 최근 2년 일봉으로 재 보니, 상승 다이버전스 뒤에 산 것과 아무 때나 산 것의 성적이 거의 같았어요. 이것만 보고 사고팔지는 마세요.']],
   vol: ['지표', '거래량', ['그 봉 동안 사고판 코인의 양이에요. 막대가 길수록 많이 거래된 거예요.', '거래량이 많이 붙은 움직임은 참여한 사람이 많다는 뜻이라, 적을 때의 움직임보다 더 눈여겨봐요.']],
@@ -6401,7 +6428,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 98';
+$('ver').textContent = '버전 99';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
