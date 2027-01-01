@@ -708,7 +708,8 @@ function renderWatch() {
   $('favAll').hidden = !(folder().pick || folder().look) || n === 0;
   $('favAll').textContent = `☆ ${n}개 모두 내 폴더에 담기`;
   $('wl').classList.toggle('paper', !!folder().paper);
-  $('wl').classList.toggle('pklist', !!(folder().pick || folder().look || (state.fi === SUB_FI && !state.editing)));
+  $('wl').classList.toggle('pklist', !!(folder().pick || folder().look || ((state.fi === SUB_FI || state.fi < AUTO_FI) && !state.editing)));
+  $('wl').classList.toggle('own', state.fi < AUTO_FI);
   $('edit').textContent = state.editing ? '완료' : '편집';
   $('edit').hidden = n === 0 || !!folder().paper;
   $('wl').classList.toggle('editing', state.editing);
@@ -6174,8 +6175,9 @@ try { const a = JSON.parse(store.get('dgOpen', '[]')); if (Array.isArray(a)) DGA
 store.del('dgAdv');
 const dgaAll = () => SHR.items.length > 0 && SHR.items.every(c => DGA.open.has(c));
 const dgaBtc = code => (exOf(code) === 'binance' ? 'BN:BTCUSDT' : 'KRW-BTC');
+const dgaMine = () => state.fi === SUB_FI || state.fi < AUTO_FI; // 표시는 SUBRO와 내 폴더에, 조언은 SUBRO에만
 function dgaSig(code) {
-  if (!DGA || state.fi !== SUB_FI || state.editing || !code.startsWith('KRW-')) return '';
+  if (!DGA || !dgaMine() || state.editing || !code.startsWith('KRW-')) return '';
   const b = pkDay[code], t = state.tickers[code];
   if (!b || b.d !== utcDay() || !t || !(t.price > 0)) return '';
   const x = DGA.m[code] || (DGA.m[code] = {});
@@ -6230,11 +6232,11 @@ function dgaToggle(code) {
   dgaSave(); dgaLoad();
 }
 async function dgaLoad() {
-  if (DGA.busy || state.fi !== SUB_FI || state.editing || !navigator.onLine || document.visibilityState !== 'visible' || !$('vWatch').offsetParent) return;
+  if (DGA.busy || !dgaMine() || state.editing || !navigator.onLine || document.visibilityState !== 'visible' || !$('vWatch').offsetParent) return;
   const now = Date.now(), d0 = utcDay();
   // 표시용 일봉(하루 한 번)과 조언용 일봉(펼친 코인만 10분마다)
-  const sig = proxyBase && !proxyDown ? [...new Set(['KRW-BTC', ...SHR.items.filter(c => c.startsWith('KRW-'))])].filter(c => pkDay[c]?.d !== d0 && !(now - (DGA.m[c]?.sf || 0) < 45e3)) : [];
-  const op = SHR.items.filter(c => DGA.open.has(c)), old = c => { const x = DGA.m[c]; return !x || !x.at || now - x.at > (x.cs && !x.bad ? 600e3 : 45e3); };
+  const sig = proxyBase && !proxyDown ? [...new Set(['KRW-BTC', ...favs().filter(c => c.startsWith('KRW-'))])].filter(c => pkDay[c]?.d !== d0 && !(now - (DGA.m[c]?.sf || 0) < 45e3)) : [];
+  const fi = state.fi, op = fi === SUB_FI ? SHR.items.filter(c => DGA.open.has(c)) : [], old = c => { const x = DGA.m[c]; return !x || !x.at || now - x.at > (x.cs && !x.bad ? 600e3 : 45e3); };
   const adv = [...new Set([...op.map(dgaBtc), ...op])].filter(old);
   if (!sig.length && !adv.length) return;
   DGA.busy = true;
@@ -6249,10 +6251,10 @@ async function dgaLoad() {
       await sleep(120);
     }
     for (const code of sig) {
-      if (state.fi !== SUB_FI) break;
+      if (state.fi !== fi) break;
       try { await pkBars(code); } catch { (DGA.m[code] || (DGA.m[code] = {})).sf = Date.now(); continue; }
       if (DGA.m[code]) DGA.m[code].s = null;
-      const el = !state.editing && state.fi === SUB_FI && $('wl').querySelector(`li[data-code="${CSS.escape(code)}"] .bdg`);
+      const el = !state.editing && state.fi === fi && $('wl').querySelector(`li[data-code="${CSS.escape(code)}"] .bdg`);
       if (el) el.innerHTML = badgeHtml(code);
     }
   } finally { DGA.busy = false; }
@@ -6329,7 +6331,7 @@ var HELP = {
   bvol3: ['과매도·추세 폴더', '거래대금 ○배', ['거래대금이 앞 20일 평균의 몇 배인지예요. ‘3일’은 최근 3일 평균, ‘돌파일’은 추세선을 넘은 날의 값이에요.'], /거래대금 [\d.]+배/],
   bhold: ['과매도·추세 폴더', '가격 유지 · 비트보다 · 비트 하락 버팀', ['‘5일 가격 유지’는 5일 동안 3% 안에서 움직인 것, ‘7일 비트보다’는 7일 수익률이 비트코인보다 높은 것이에요.', '‘비트 하락 5일 버팀’은 최근 14일 중 비트코인이 내린 5일 동안, 합쳐서 비트코인보다 덜 내렸다는 뜻이에요.'], /가격 유지|비트보다|버팀$/],
   bpb: ['과매도·추세 폴더', '돌파 뒤 눌림 · 추격 주의', ['‘돌파 뒤 MA20 눌림’은 하락 추세선을 넘은 지 2~15일 된 코인이 일봉 MA20 근처까지 내려왔지만 아직 MA20과 추세선 위에 있다는 뜻이에요. 그 사이 한 번이라도 MA20 아래에서 마감했으면 표시하지 않아요.', '2년 기록에서 7일 뒤 성적을 같은 날 전체 코인 평균과 비교했어요. 돌파한 날 산 경우 -1.3%p, 거래가 2배 터진 돌파 -3.0%p, 돌파 뒤 10% 더 오른 걸 산 경우 -1.7%p, MA20까지 눌렸을 때 +0.3%p였어요.', '눌림이 가장 나았지만 평균보다 확실히 좋은 건 아니에요. 산다면 MA20 아래에서 마감할 때를 손절 기준으로 삼는 식으로 쓰세요.', '상승 다이버전스의 ‘두 번째 저점 근처로 다시 눌림’은 그 저점 3% 안까지 내려왔다는 뜻이에요. 기록은 평균보다 +0.4%p로 비슷했고, 저점 아래에서 마감하면 폴더에서 빠져요.'], /MA20 눌림|추격 주의|다시 눌림/],
-  dga: ['과매도·추세 폴더', 'SUBRO 폴더의 표시와 조언', ['‘상다’ ‘추세돌파’ ‘과매도’ 줄은 그 자동 폴더에서 보이던 표시예요. SUBRO로 옮겨도 조건에 맞는 동안 그대로 따라와요. 조건이 끝나면 사라지고, 이 기기에 기록이 있으면 왜 끝났는지 적어요.', '‘조언 펼치기’를 누르면 코인마다 지금 자리, 볼 자리, 손절 기준, 좋은 점과 걸리는 점을 일봉으로 자동 계산해 붙여요. 가격이 바뀌면 따라 바뀌고, 누가 봐도 같은 기준이에요.', '‘눌리면’은 가까운 지지나 MA20 근처까지 내려왔을 때, ‘넘으면’은 최근 막혔던 고점들을 넘어 일봉이 마감했을 때 다시 볼 만하다는 뜻이에요. 손절은 그 지지나 MA20 아래에서 일봉이 마감할 때로 잡아요.', '오를 거라는 예측이 아니에요. 2년 기록에서 이런 자리의 성적은 평균과 비슷했어요. 피할 것을 거르고 크게 잃지 않는 데 쓰세요.'], /저항 가까움|받치는 자리|많이 오른 자리|중간 자리/],
+  dga: ['과매도·추세 폴더', '상다·추세 표시와 SUBRO 조언', ['‘상다’ ‘추세돌파’ ‘과매도’ 줄은 그 자동 폴더에서 보이던 표시예요. SUBRO나 내 폴더로 옮겨도 조건에 맞는 동안 그대로 따라와요. 조건이 끝나면 사라지고, 이 기기에 기록이 있으면 왜 끝났는지 적어요.', 'SUBRO 폴더에서 ‘조언 펼치기’를 누르면 코인마다 지금 자리, 볼 자리, 손절 기준, 좋은 점과 걸리는 점을 일봉으로 자동 계산해 붙여요. 가격이 바뀌면 따라 바뀌고, 누가 봐도 같은 기준이에요.', '‘눌리면’은 가까운 지지나 MA20 근처까지 내려왔을 때, ‘넘으면’은 최근 막혔던 고점들을 넘어 일봉이 마감했을 때 다시 볼 만하다는 뜻이에요. 손절은 그 지지나 MA20 아래에서 일봉이 마감할 때로 잡아요.', '오를 거라는 예측이 아니에요. 2년 기록에서 이런 자리의 성적은 평균과 비슷했어요. 피할 것을 거르고 크게 잃지 않는 데 쓰세요.'], /저항 가까움|받치는 자리|많이 오른 자리|중간 자리/],
   rr: ['지표', '손익비', ['저항까지 벌 폭을 지지까지 잃을 폭으로 나눈 값이에요. 2.0이면 잃을 때의 두 배를 벌 수 있는 자리라는 뜻이에요.', '저항·지지는 최근 90일 일봉에서 앞뒤 3일보다 높은 고점과 낮은 저점 가운데 지금 가격에 가까운 것이에요. 너무 가까운 자리는 평범한 흔들림에도 닿아서 빼요.', '높을수록 좋은 건 아니에요. 2년 기록에서 저항에 먼저 닿은 경우가 손익비 0.7 미만은 61%, 2 이상은 20%였고, 수수료를 빼면 어느 쪽도 평균은 손해였어요. 그래서 손익비로 코인 순위를 매기지 않아요.']],
   btrd: ['과매도·추세 폴더', '하락 추세선 돌파', ['고점들을 이은 내리막 선을 종가가 위로 넘었다는 뜻이에요. ‘10/6·11/20 고점 연결’은 어느 날 고점을 이은 선인지예요.', '넘었다가 다시 내려오는 경우도 많아요.'], /추세선|고점 연결/],
   bma20: ['과매도·추세 폴더', 'MA20 뱃지', ['일봉 20일 평균 가격과 비교한 거예요. ‘MA20 위 +5%’는 평균보다 5% 높다는 뜻, ‘MA20 돌파’는 최근 평균 위로 올라섰다는 뜻이에요.'], /^MA20/],
@@ -6435,7 +6437,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 100';
+$('ver').textContent = '버전 101';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

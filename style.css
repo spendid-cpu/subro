@@ -879,3 +879,6 @@ body.pc .mcg{grid-template-columns:repeat(3,minmax(0,1fr))}
 /* 순서를 끌어 옮기는 동안은 줄을 짧게 */
 #wl.sorting .bdg,#wl.sorting .dgbox{display:none}
 #wl.sorting .row{min-height:60px!important;padding-top:8px;padding-bottom:8px}
+
+/* 내 폴더: 표시가 있을 때만 줄이 길어짐 */
+#wl.own.pklist .row{min-height:68px}
