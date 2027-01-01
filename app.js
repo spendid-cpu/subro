@@ -3202,15 +3202,15 @@ setInterval(() => { if (document.visibilityState === 'visible') loadSupply(); },
 
 // ---------- '주목' 폴더: 업비트에서 지금 눈에 띄게 움직이는 코인을 조건으로 자동으로 모음 ----------
 // 추천이 아님: 2026년 1~12월 업비트 일봉으로 재 보니 이 조건에 맞은 코인은 7일 뒤 성적이 같은 날 평균보다 나빴음
-var TRD = { items: [], why: {}, line: {}, note: '' }; // '추세돌파' 폴더
+var TRD = { items: [], why: {}, pb: {}, line: {}, note: '' }; // '추세돌파' 폴더
 var DVF = { items: [], why: {}, k: {}, t: {}, note: '' }; // '상승 다이버전스' 폴더
 // 거래가 말라 있다가 갑자기 오르는 코인도 미리 보이게 이 폴더만 24시간 거래대금 1억 원부터. 확정된 지 14일까지
 const DVF_MIN = 1e8, DVF_DAYS = 14;
 // 자동 폴더 거르기: caps 고른 시총 구간 번호들(비면 전체), fl 유통 80% 이상만, cau 업비트 주의 종목 빼기
-var PF = { caps: [], fl: 0, cau: 0, dmp: 0, vup: 0, tch: 0 }; // dmp: 과매도 관찰에서 거래 터진 급락이 있었던 코인만
+var PF = { caps: [], fl: 0, cau: 0, dmp: 0, vup: 0, tch: 0, pb: 0 }; // dmp: 과매도 관찰에서 거래 터진 급락이 있었던 코인만
 try {
   const o = JSON.parse(store.get('pkFilter', '{}')) || {};
-  PF.fl = o.fl ? 1 : 0; PF.cau = o.cau ? 1 : 0; PF.dmp = o.dmp ? 1 : 0; PF.vup = o.vup ? 1 : 0; PF.tch = o.tch ? 1 : 0;
+  PF.fl = o.fl ? 1 : 0; PF.cau = o.cau ? 1 : 0; PF.dmp = o.dmp ? 1 : 0; PF.vup = o.vup ? 1 : 0; PF.tch = o.tch ? 1 : 0; PF.pb = o.pb ? 1 : 0;
   // 예전 버튼식 값(cap)은 같은 뜻의 구간으로 바꿈
   PF.caps = Array.isArray(o.caps) ? [0, 1, 2, 3].filter(i => o.caps.includes(i)) : { '-100000000000': [0], 500000000000: [2, 3], 3000000000000: [3] }[o.cap] || [];
 } catch {}
@@ -3233,6 +3233,7 @@ function pkPass(o) {
   // '거래 늘어난 것만': 24시간 거래대금이 최근 20일 평균의 2배 이상. 많이 늘어난 순서로
   // '슈퍼트렌드 터치': 아직 선 아래인 코인을 선에 가까운 순서로, 그다음 최근에 넘은 코인
   if (o === DVF && (PF.vup || PF.tch)) return o.items.filter(c => (!PF.vup || dvfUp(c)) && (!PF.tch || dvfTch(c)) && pkFit(c)).sort((a, b) => (PF.tch ? DVF.t[a] - DVF.t[b] : DVF.k[b] - DVF.k[a]));
+  if (o === TRD) return o.items.filter(c => pkFit(c) && !(PF.pb && !TRD.pb[c])).slice(0, 40);
   return o.items.filter(c => pkFit(c) && !(PF.dmp && o === LOW && !LOW.dump[c])).slice(0, o === DVF ? 60 : LOW_MAX);
 }
 function pkFit(c) {
@@ -3241,7 +3242,7 @@ function pkFit(c) {
     return !(PF.cau && FLAG && FLAG.map[c]);
 }
 const pkWait = () => (PF.caps.length || PF.fl ? pkRaw().items.filter(c => !SUP || !SUP.t[supBase(c)]).length : 0); // 시총을 아직 못 받은 코인 수
-const pkNone = () => { const n = pkRaw() ? pkRaw().items.length : 0; if ((PF.vup || PF.tch) && state.fi === DVG_FI && n && !DVF.items.some(c => (!PF.vup || dvfUp(c)) && (!PF.tch || dvfTch(c)))) return `${n}개 중 ${PF.vup && PF.tch ? '두 조건에 모두 맞는' : PF.vup ? '거래대금이 평소의 2배를 넘은' : '슈퍼트렌드 선에 닿은'} 코인은 지금 없어요. 위에서 켜 둔 버튼을 다시 누르면 모두 보여요.`; if (PF.dmp && state.fi === LOW_FI && n && !LOW.items.some(c => LOW.dump[c])) return `${n}개 중 최근 5일 안에 거래가 터지며 급락한 코인은 지금 없어요. '거래 터진 급락만'을 다시 누르면 모두 보여요.`; return n ? (pkWait() ? `시총을 확인하는 중이에요… (${pkWait()}개 남음)` : `${n}개 중 거르기 조건에 맞는 코인이 없어요. 위 '필터'를 눌러 조건을 풀어 보세요.`) : ''; };
+const pkNone = () => { const n = pkRaw() ? pkRaw().items.length : 0; if (PF.pb && state.fi === TRD_FI && n && !TRD.items.some(c => TRD.pb[c])) return `${n}개 중 지금 MA20까지 눌린 코인은 없어요.`; if ((PF.vup || PF.tch) && state.fi === DVG_FI && n && !DVF.items.some(c => (!PF.vup || dvfUp(c)) && (!PF.tch || dvfTch(c)))) return `${n}개 중 ${PF.vup && PF.tch ? '두 조건에 모두 맞는' : PF.vup ? '거래대금이 평소의 2배를 넘은' : '슈퍼트렌드 선에 닿은'} 코인은 지금 없어요. 위에서 켜 둔 버튼을 다시 누르면 모두 보여요.`; if (PF.dmp && state.fi === LOW_FI && n && !LOW.items.some(c => LOW.dump[c])) return `${n}개 중 최근 5일 안에 거래가 터지며 급락한 코인은 지금 없어요. '거래 터진 급락만'을 다시 누르면 모두 보여요.`; return n ? (pkWait() ? `시총을 확인하는 중이에요… (${pkWait()}개 남음)` : `${n}개 중 거르기 조건에 맞는 코인이 없어요. 위 '필터'를 눌러 조건을 풀어 보세요.`) : ''; };
 function pkFilters() {
   const el = $('pkFilter'), o = folder().pick ? pkRaw() : null;
   el.hidden = !o || (!o.items.length && !PLOG[plKey()]);
@@ -3249,7 +3250,7 @@ function pkFilters() {
   if (el.hidden) return;
   // 켜 둔 조건은 옆에 보여 주고, 누르면 바로 풀림
   const w = pkWait(), on = [...PF.caps.map(i => ['cap' + i, '시총 ' + PF_CAPS[i][2]]), ...(PF.fl ? [['fl', '유통 80%↑']] : []), ...(PF.cau ? [['cau', '주의 빼기']] : [])];
-  const h = `<button data-pfopen aria-haspopup="dialog" aria-pressed="${on.length > 0}"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M7 12h10M10 19h4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>필터${on.length ? ' ' + on.length : ''}</button>` + (state.fi === LOW_FI ? `<button data-fwopen aria-haspopup="dialog">관찰 기록</button><button data-pfdmp aria-pressed="${!!PF.dmp}">거래 터진 급락만 <small>${LOW.items.filter(c => LOW.dump[c] && pkFit(c)).length}</small></button>` : '') + (state.fi === DVG_FI ? `<button data-pftch aria-pressed="${!!PF.tch}">슈퍼트렌드 터치 <small>${DVF.items.filter(c => dvfTch(c) && pkFit(c)).length}</small></button><button data-pfvup aria-pressed="${!!PF.vup}">거래 늘어난 것만 <small>${DVF.items.filter(c => dvfUp(c) && pkFit(c)).length}</small></button>` : '') + plBtn()
+  const h = `<button data-pfopen aria-haspopup="dialog" aria-pressed="${on.length > 0}"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M7 12h10M10 19h4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>필터${on.length ? ' ' + on.length : ''}</button>` + (state.fi === LOW_FI ? `<button data-fwopen aria-haspopup="dialog">관찰 기록</button><button data-pfdmp aria-pressed="${!!PF.dmp}">거래 터진 급락만 <small>${LOW.items.filter(c => LOW.dump[c] && pkFit(c)).length}</small></button>` : '') + (state.fi === TRD_FI ? `<button data-pfpb aria-pressed="${!!PF.pb}">눌림만 <small>${TRD.items.filter(c => TRD.pb[c] && pkFit(c)).length}</small></button>` : '') + (state.fi === DVG_FI ? `<button data-pftch aria-pressed="${!!PF.tch}">슈퍼트렌드 터치 <small>${DVF.items.filter(c => dvfTch(c) && pkFit(c)).length}</small></button><button data-pfvup aria-pressed="${!!PF.vup}">거래 늘어난 것만 <small>${DVF.items.filter(c => dvfUp(c) && pkFit(c)).length}</small></button>` : '') + (!PF.cau && o.items.some(c => FLAG && FLAG.map[c]) ? `<button data-pfcau aria-label="업비트 주의 종목 빼기">주의 빼기 <small>${pkPass(o).filter(c => FLAG.map[c]).length}</small></button>` : '') + plBtn()
     + on.map(([k, t]) => `<button data-pfoff="${k}" class="pfchip" aria-label="${t} 조건 풀기">${t} ✕</button>`).join('') + (w ? `<small>${w}개 확인 중</small>` : '');
   if (el.innerHTML !== h) el.innerHTML = h;
   if ($('pfDlg').open) pfRender();
@@ -3277,6 +3278,8 @@ $('pkFilter').addEventListener('click', e => {
   if (e.target.closest('[data-pfdmp]')) { pfSet('dmp'); return; }
   if (e.target.closest('[data-pfvup]')) { pfSet('vup'); return; }
   if (e.target.closest('[data-pftch]')) { pfSet('tch'); return; }
+  if (e.target.closest('[data-pfpb]')) { pfSet('pb'); return; }
+  if (e.target.closest('[data-pfcau]')) { pfSet('cau'); return; }
   if (e.target.closest('[data-pfopen]')) { pfRender(); $('pfDlg').showModal(); }
 });
 $('pfDlg').addEventListener('click', e => {
@@ -3369,21 +3372,30 @@ function trendBreak(c, h, e) {
   const over = k => c[k] > la + m * (k - a);
   return over(e) && !over(e - 1) && !over(e - 2) ? { a, b, m, la } : null;
 }
-// 최근 5일 안에 하락 추세선을 넘었고, 지금도 그 선과 일봉 MA20 위인지
-function trdWhy(b, p, v) {
+// 최근 5일 안에 하락 추세선을 넘었고, 지금도 그 선과 일봉 MA20 위인지. 15일 안이면 MA20까지 눌린 코인도 넣음
+// 2년 기록(5억 이상, 같은 날 평균 대비 7일): 돌파한 날 -1.3%p, 거래 2배 돌파 -3.0%p, 10% 더 오른 뒤 -1.7%p, 돌파 뒤 MA20에 닿고 위에서 마감 +0.3%p
+function trdWhy(b, p, v, l) {
   const c = [...b.c, p], h = [...b.h, p], e = c.length - 1, x = [...b.x, [p, v]];
   if (e < 60) return null;
   const m20 = sma(c, 20);
   if (!(p > m20[e])) return null;
-  for (let d = 0; d < 5; d++) {
+  for (let d = 0; d <= 15; d++) {
     const r = trendBreak(c, h, e - d);
     if (!r || p <= r.la + r.m * (e - r.a)) continue;
+    // 눌림: 돌파 뒤 한 번도 MA20·추세선 아래로 마감하지 않았고 오늘 저가가 MA20 2% 안까지 내려옴
+    let pb = d >= 2 && Math.min(l || p, p) <= m20[e] * 1.02;
+    for (let k = e - d; pb && k < e; k++) if (!(c[k] >= m20[k] && c[k] >= r.la + r.m * (k - r.a))) pb = false;
+    if (d >= 5 && !pb) continue;
     const day = i => utcDay() - (e - i) * 86400e3, md = i => { const q = new Date(day(i)); return `${q.getUTCMonth() + 1}/${q.getUTCDate()}`; };
     const xi = x.length - 1 - d, base = x.slice(xi - 20, xi).reduce((s, q) => s + q[1], 0) / 20, k = base ? x[xi][1] / base : 0;
     const out = [[d ? `하락 추세선 돌파 ${d + 1}일째` : '하락 추세선 오늘 돌파', 'hold'], [`MA20 위 +${((p / m20[e] - 1) * 100).toFixed(1)}%`, 'low'], [m20[e] > m20[e - 1] ? 'MA20 오르는 중' : 'MA20 내려가는 중', m20[e] > m20[e - 1] ? 'low' : 'fsup']];
+    const up = p / c[e - d] - 1;
+    if (pb) out.unshift(['돌파 뒤 MA20 눌림', 'star']);
+    else if (d <= 2 && k >= 2) out.unshift(['거래 터진 돌파 · 추격 주의', 'hotw']);
+    else if (up >= 0.1) out.unshift([`돌파 뒤 +${(up * 100).toFixed(0)}% · 추격 주의`, 'hotw']);
     if (k >= 1.5) out.push([`돌파일 거래대금 ${k >= 10 ? Math.round(k) : k.toFixed(1)}배`, 'vol']);
     out.push([`${md(r.a)}·${md(r.b)} 고점 연결`, 'fsup']);
-    return { d, tags: out, line: { t: day(r.a), la: r.la, m: r.m } };
+    return { d, pb, tags: out, line: { t: day(r.a), la: r.la, m: r.m } };
   }
   return null;
 }
@@ -3434,6 +3446,7 @@ function dvfWhy(b, p, v, h, l) {
   // 다이버전스가 나왔는데도 아직 바닥권: 2년 기록에서 성적이 더 낫지 않아 조심 표시로만 씀
   const now = rsi([...b.c, p], 14).pop();
   if (now != null && now <= LOW_RSI) out.splice(1, 0, [`아직 과매도 RSI ${now.toFixed(1)}`, 'short']);
+  if (d >= 1 && Math.min(l || p, p) <= q.p[1] * 1.03) out.splice(1, 0, ['두 번째 저점 근처로 다시 눌림', 'hold']);
   const s = stTouch(q.st, p, h, l), hit = s && s.n > 0 && s.up <= 5;
   if (hit) out.splice(1, 0, [s.up >= 0 ? `슈퍼트렌드 ${s.n}번 터치 뒤 ${s.up ? s.up + '일 전' : '오늘'} 돌파` : `슈퍼트렌드 ${s.n}번 터치 · 선까지 ${(s.gap * 100).toFixed(1)}%`, 'star']);
   if (k >= 2) out.push([`오늘 거래 ${k >= 10 ? Math.round(k) : k.toFixed(1)}배`, 'vol']);
@@ -3477,7 +3490,7 @@ async function loadPicks(force) {
         if (l) low.push({ code: t.code, ...l });
         const y = dvfWhy(b, t.price, t.turnover, t.high, t.low);
         if (y) dvf.push({ code: t.code, ...y });
-        const q = trdWhy(b, t.price, t.turnover);
+        const q = trdWhy(b, t.price, t.turnover, t.low);
         if (q) trd.push({ code: t.code, v: t.turnover, ...q });
         if (t.code !== 'KRW-BTC' && t.turnover >= PK_MIN && rank++ < PK_SCAN) { const w = pickWhy(b, t.price, t.turnover, t.rate, btc7); if (w) score[t.code] = w.score; if (w && w.score >= 2) got.push({ code: t.code, v: t.turnover, ...w }); }
       } catch { miss.add(t.code); if (++bad > 15) throw new Error('relay'); }
@@ -3487,7 +3500,8 @@ async function loadPicks(force) {
     LOW.dump = Object.fromEntries(low.filter(x => x.dump).map(x => [x.code, 1]));
     LOW.why = Object.fromEntries(low.map(x => [x.code, x.tags]));
     LOW.note = LOW.items.length ? '' : `지금은 일봉 RSI ${LOW_RSI} 이하인 코인이 없어요. (${ok.length}개 확인)`;
-    trd.sort((a, b) => a.d - b.d || b.v - a.v);
+    trd.sort((a, b) => b.pb - a.pb || a.d - b.d || b.v - a.v);
+    TRD.pb = Object.fromEntries(trd.filter(x => x.pb).map(x => [x.code, 1]));
     TRD.items = trd.map(x => x.code);
     TRD.why = Object.fromEntries(trd.map(x => [x.code, x.tags]));
     TRD.line = Object.fromEntries(trd.map(x => [x.code, x.line]));
@@ -3499,7 +3513,7 @@ async function loadPicks(force) {
     PK.at = Date.now();
     try {
       const okS = new Set(ok.map(t => t.code)), off = all.filter(t => !okS.has(t.code)).map(t => t.code);
-      plUpdate('low', low, by, off, miss); plUpdate('trd', trd, by, off, miss); plUpdate('pk', got.slice(0, PK_MAX), by, off, miss, score);
+      plUpdate('low', low, by, off, miss); plUpdate('trd', trd.filter(x => x.d < 5), by, off, miss); plUpdate('pk', got.slice(0, PK_MAX), by, off, miss, score);
       plSave();
     } catch (e) { console.warn('변화 기록', e); }
     // 거래가 적은 코인(1억~10억)은 160개쯤 더 받아야 해서, 이 폴더를 최근 일주일 안에 연 기기에서만 위 폴더들을 다 그린 뒤 이어서 찾음
@@ -6052,6 +6066,7 @@ var HELP = {
   bstar: ['과매도·추세 폴더', '★ 거래 붙고 버팀', ['최근 3일 거래대금이 평소의 1.5배를 넘는데 가격은 크게 밀리지 않은 코인이에요. 관찰용 표시이고 오른다는 뜻은 아니에요.'], /^★/],
   bvol3: ['과매도·추세 폴더', '거래대금 ○배', ['거래대금이 앞 20일 평균의 몇 배인지예요. ‘3일’은 최근 3일 평균, ‘돌파일’은 추세선을 넘은 날의 값이에요.'], /거래대금 [\d.]+배/],
   bhold: ['과매도·추세 폴더', '가격 유지 · 비트보다 · 비트 하락 버팀', ['‘5일 가격 유지’는 5일 동안 3% 안에서 움직인 것, ‘7일 비트보다’는 7일 수익률이 비트코인보다 높은 것이에요.', '‘비트 하락 5일 버팀’은 최근 14일 중 비트코인이 내린 5일 동안, 합쳐서 비트코인보다 덜 내렸다는 뜻이에요.'], /가격 유지|비트보다|버팀$/],
+  bpb: ['과매도·추세 폴더', '돌파 뒤 눌림 · 추격 주의', ['‘돌파 뒤 MA20 눌림’은 하락 추세선을 넘은 지 2~15일 된 코인이 일봉 MA20 근처까지 내려왔지만 아직 MA20과 추세선 위에 있다는 뜻이에요. 그 사이 한 번이라도 MA20 아래에서 마감했으면 표시하지 않아요.', '2년 기록에서 7일 뒤 성적을 같은 날 전체 코인 평균과 비교했어요. 돌파한 날 산 경우 -1.3%p, 거래가 2배 터진 돌파 -3.0%p, 돌파 뒤 10% 더 오른 걸 산 경우 -1.7%p, MA20까지 눌렸을 때 +0.3%p였어요.', '눌림이 가장 나았지만 평균보다 확실히 좋은 건 아니에요. 산다면 MA20 아래에서 마감할 때를 손절 기준으로 삼는 식으로 쓰세요.', '상승 다이버전스의 ‘두 번째 저점 근처로 다시 눌림’은 그 저점 3% 안까지 내려왔다는 뜻이에요. 기록은 평균보다 +0.4%p로 비슷했고, 저점 아래에서 마감하면 폴더에서 빠져요.'], /MA20 눌림|추격 주의|다시 눌림/],
   btrd: ['과매도·추세 폴더', '하락 추세선 돌파', ['고점들을 이은 내리막 선을 종가가 위로 넘었다는 뜻이에요. ‘10/6·11/20 고점 연결’은 어느 날 고점을 이은 선인지예요.', '넘었다가 다시 내려오는 경우도 많아요.'], /추세선|고점 연결/],
   bma20: ['과매도·추세 폴더', 'MA20 뱃지', ['일봉 20일 평균 가격과 비교한 거예요. ‘MA20 위 +5%’는 평균보다 5% 높다는 뜻, ‘MA20 돌파’는 최근 평균 위로 올라섰다는 뜻이에요.'], /^MA20/],
   bhigh: ['과매도·추세 폴더', '20일 신고가 · 상승 추세 · 과열 주의', ['‘20일 신고가’는 최근 20일 종가보다 높은 것, ‘상승 추세’는 가격이 20일선 위이고 20일선도 60일선 위에서 오르는 중인 것이에요.', '‘과열 주의’는 일봉 RSI가 75 이상이거나 하루에 15% 넘게 오른 것이에요.'], /신고가|상승 추세|과열/],
@@ -6156,7 +6171,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 93';
+$('ver').textContent = '버전 94';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
