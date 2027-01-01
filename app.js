@@ -1524,6 +1524,27 @@ const chart = LC.createChart($('chart'), {
 const candleS = chart.addSeries(LC.CandlestickSeries, {
   upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
 });
+// 가격 축 범위: 보이는 캔들 몸통에 맞추고, 잠깐 튄 긴 꼬리는 몸통 범위의 35%까지만 담음(꼬리 하나에 캔들 전체가 납작해지지 않게). 지표 선은 그 바깥 15%까지만 넓힘
+function fitRange(cs, v) {
+  if (!v || !cs.length) return null;
+  const a = Math.max(0, Math.floor(v.from)), b = Math.min(cs.length - 1, Math.ceil(v.to));
+  let hi = -Infinity, lo = Infinity, H = -Infinity, L = Infinity;
+  for (let i = a; i <= b; i++) { const c = cs[i]; hi = Math.max(hi, c.open, c.close); lo = Math.min(lo, c.open, c.close); H = Math.max(H, c.high); L = Math.min(L, c.low); }
+  if (!(H >= L)) return null;
+  const h = hi - lo;
+  if (b - a >= 10 && h > 0) { H = Math.min(H, hi + h * 0.35); L = Math.max(L, lo - h * 0.35); }
+  return { minValue: L, maxValue: H };
+}
+const fitCandle = (ch, cs) => ({ autoscaleInfoProvider: org => { const o = org(), q = o && o.priceRange && fitRange(cs(), ch.timeScale().getVisibleLogicalRange()); return q ? { ...o, priceRange: q } : o; } });
+const fitLine = (ch, cs) => ({ autoscaleInfoProvider: org => {
+  const o = org(), q = o && o.priceRange && fitRange(cs(), ch.timeScale().getVisibleLogicalRange());
+  if (!q) return o;
+  const m = (q.maxValue - q.minValue) * 0.15, c = x => Math.max(q.minValue - m, Math.min(q.maxValue + m, x));
+  return { ...o, priceRange: { minValue: c(o.priceRange.minValue), maxValue: c(o.priceRange.maxValue) } };
+} });
+candleS.applyOptions(fitCandle(chart, () => state.candles));
+// 위아래 여백: 지표 값을 접어 두면 위쪽을 더 씀
+const mainMargins = () => ({ top: store.get('legend', '1') === '0' ? 0.07 : 0.16, bottom: isOn('vol') ? 0.16 : 0.06 });
 // 신호·돌파 표시(My Cloud SR)
 const markersApi = LC.createSeriesMarkers(candleS, []);
 function setMarks(data) {
@@ -1572,9 +1593,9 @@ function buildIndicators() {
 
   if (isOn('vol')) {
     volS = chart.addSeries(LC.HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false }, 0);
-    chart.priceScale('vol', 0).applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    chart.priceScale('vol', 0).applyOptions({ scaleMargins: { top: 0.86, bottom: 0 } });
   }
-  candleS.priceScale().applyOptions({ scaleMargins: { top: 0.16, bottom: isOn('vol') ? 0.2 : 0.06 } });
+  candleS.priceScale().applyOptions({ scaleMargins: mainMargins() });
 
   let pane = 0;
   for (const d of IND) {
@@ -1593,6 +1614,7 @@ function buildIndicators() {
         color: o.color, lineWidth: o.lineWidth || 1, lineStyle: o.lineStyle || 0, title: (nameOn() && o.title) || '',
         lineVisible: !o.dots, pointMarkersVisible: !!o.dots, pointMarkersRadius: 1.6, lineType: o.steps ? 1 : 0,
         priceLineVisible: false, lastValueVisible: !!o.lastValueVisible, crosshairMarkerVisible: false,
+        ...(!sub ? fitLine(chart, () => state.candles) : {}),
         ...(sp.fixed ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: sp.fixed[0], maxValue: sp.fixed[1] } }) } : {}),
         ...(o.breaks ? { autoscaleInfoProvider: () => null } : {}), // 지지·저항·손절·목표선은 가격 축 범위를 넓히지 않음
         ...fmtOpt,
@@ -1828,7 +1850,7 @@ $('indList').addEventListener('change', e => {
 let PANEH = {};
 try { PANEH = JSON.parse(store.get('paneH', '{}')) || {}; } catch { PANEH = {}; }
 if (typeof PANEH !== 'object' || Array.isArray(PANEH)) PANEH = {};
-const paneFactor = id => (PANEH[id] > 0 && isFinite(PANEH[id]) && +PANEH[id]) || (id === 'main' ? 3 : 1);
+const paneFactor = id => (PANEH[id] > 0 && isFinite(PANEH[id]) && +PANEH[id]) || (id === 'main' ? Math.max(3, 0.85 * IND.filter(d => d.on && d.pane === 'sub').length) : 1); // 아래 지표를 많이 켜도 캔들 창이 너무 작아지지 않게
 function paneIdOf(i) {
   if (i === 0) return 'main';
   const x = indSeries.find(s => { try { return s.series.getPane().paneIndex() === i; } catch { return false; } });
@@ -2742,6 +2764,7 @@ function setLegendOpen(open) {
   $('legBtn').setAttribute('aria-label', open ? '지표 값 접기' : '지표 값 펼치기');
   $('legend').hidden = !open;
   store.set('legend', open ? '1' : '0');
+  candleS.priceScale().applyOptions({ scaleMargins: mainMargins() });
 }
 setLegendOpen(store.get('legend', '1') !== '0');
 $('legBtn').addEventListener('click', () => setLegendOpen($('legend').hidden));
@@ -3085,7 +3108,7 @@ function renderFlagBar() {
   const tags = tagText(code, f ? 1 : 2);
   el.hidden = false;
   el.className = 'flagbar' + (f ? (f.w ? ' warn' : ' cau') : '');
-  const h = `${head ? `<b>${head}</b>` : ''}${tags ? `<i class="tagx">${tags}</i>` : ''}<span>${out.join(' · ')}</span><em>뉴스·정보</em>`;
+  const h = `${head ? `<b>${head}</b>` : ''}${tags ? `<i class="tagx">${tags}</i>` : ''}${out.length || head || tags ? `<span>${out.join(' · ')}</span><em>뉴스·정보</em>` : '<span>뉴스·정보</span>'}`;
   if (el.innerHTML !== h) el.innerHTML = h;
 }
 $('flagBar').addEventListener('click', () => {
@@ -4661,6 +4684,7 @@ function mCreate(code) {
     handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: true },
   });
   const candleS = chart.addSeries(LC.CandlestickSeries, { upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN });
+  candleS.applyOptions(fitCandle(chart, () => o.cs));
   const o = { code, el, chart, candleS, volS: null, ind: [], marks: LC.createSeriesMarkers(candleS, []), cs: [], loadedAt: 0, tf: null, timer: null };
   o.vp = new VolProfile(() => ({ cs: o.cs, code }));
   candleS.attachPrimitive(o.vp);
@@ -4721,6 +4745,7 @@ function mBuild(o) {
         color: ln.color, lineWidth: ln.lineWidth || 1, lineStyle: ln.lineStyle || 0, lineType: ln.steps ? 1 : 0,
         lineVisible: !ln.dots, pointMarkersVisible: !!ln.dots, pointMarkersRadius: 1.6,
         priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+        ...fitLine(o.chart, () => o.cs),
         ...(ln.breaks ? { autoscaleInfoProvider: () => null } : {}),
       });
       o.ind.push({ id: d.id, key, series: s, breaks: !!ln.breaks });
@@ -5963,18 +5988,18 @@ function viewReset(ch, n) {
   ch.panes().forEach(pn => { try { pn.priceScale('right').applyOptions({ autoScale: true }); } catch {} });
   if (n) ch.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 90), to: n + 4 });
 }
-const FIT_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const FIT_SVG = '<svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const fitBtn = document.createElement('button');
 fitBtn.className = 'fitbtn'; fitBtn.hidden = true;
 fitBtn.setAttribute('aria-label', '차트 원위치');
-fitBtn.innerHTML = FIT_SVG + '<span>원위치</span>';
+fitBtn.innerHTML = FIT_SVG;
 $('chart').parentElement.appendChild(fitBtn);
 function fitCheck() {
   if (!$('vChart').hidden) {
     const on = !state.loading && viewMoved(chart, state.candles.length);
     if (on) {
       const { pw, ph, w } = paneBox();
-      fitBtn.style.top = Math.max(8, $('chart').offsetTop + ph - 54) + 'px';
+      fitBtn.style.top = Math.max(8, $('chart').offsetTop + ph - 42) + 'px';
       fitBtn.style.right = (w - pw + 8) + 'px';
     }
     fitBtn.hidden = !on;
@@ -6445,7 +6470,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 102';
+$('ver').textContent = '버전 103';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

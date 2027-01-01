@@ -450,7 +450,7 @@ dialog .toast{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));z-i
 #vWatch:has(#mcMore:not([hidden]))>.wl{overflow:visible}
 .row .bd b{display:inline;font-size:inherit;line-height:1;margin-left:2px}
 /* 확대·이동했을 때만 나오는 원위치 버튼 */
-.fitbtn{position:absolute;z-index:6;display:flex;align-items:center;gap:5px;min-height:40px;padding:0 13px 0 10px;border-radius:20px;border:1px solid var(--acc);background:rgba(16,19,24,.92);color:var(--acc);font-size:13px;font-weight:700;touch-action:manipulation}
+.fitbtn{position:absolute;z-index:6;display:flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border-radius:50%;border:1px solid var(--acc);background:rgba(16,19,24,.92);color:var(--acc);font-size:13px;font-weight:700;touch-action:manipulation}
 .fitbtn[hidden],#mFit[hidden]{display:none}
 #mFit{color:var(--acc)}
 /* 두 손가락·두 번 두드리기로 앱 화면 전체가 확대되지 않게(차트 확대는 차트가 따로 처리) */
@@ -897,3 +897,13 @@ body:not(.pc) .fend button{flex:1;min-width:0;min-height:44px;padding:0;justify-
 body:not(.pc) .fend:has(#renameF:not([hidden])) .addf i{display:none}
 .folders #renameF[hidden]{display:none}
 @media (max-width:430px){.folders .fl{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.folders .fs{display:inline}}
+
+/* 원위치: 보이는 크기는 작게, 누르는 자리는 넉넉하게 */
+.fitbtn::after{content:"";position:absolute;inset:-6px}
+/* 폰 차트 화면: 고가·저가·거래대금을 한 줄로, 아래 버튼을 얇게 해서 차트를 키움 */
+body:not(.pc) .stats{display:flex;justify-content:space-between;gap:6px;padding:0 14px 5px 16px}
+body:not(.pc) .stats>div{display:flex;align-items:center;gap:4px;flex:none;min-height:24px;padding:0!important;background:none}
+body:not(.pc) .stats span{font-size:10.5px}body:not(.pc) .stats b{font-size:11.5px;letter-spacing:-.02em}body:not(.pc) .stats .qm{width:15px;height:15px;margin:0}
+body:not(.pc) .tfrow{padding-top:2px;padding-bottom:5px}
+body:not(.pc) .pbar{padding-top:5px;padding-bottom:calc(5px + env(safe-area-inset-bottom))}
+body:not(.pc) .pbl,body:not(.pc) .pbs{min-height:36px}body:not(.pc) .pbinfo{min-height:36px}
