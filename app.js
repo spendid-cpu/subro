@@ -458,14 +458,16 @@ const AUTO_TAB = {
   [DVG_FI]: ['상승 다이버전스', '#b8f34a', () => pkPass(DVF).length],
   [PICK_FI]: ['주목', '#7cfc00', () => pkPass(PK).length], [PAPER_FI]: ['가상매매', '#b388ff', () => paperCodes().length],
 };
+const renEl = $('renameF'); // 연필은 '+ 폴더' 옆에 둠(다시 그릴 때 떼었다 붙임)
 function renderFolders() {
   if (TD.mode === 'drag') { TD.dirty = true; return; } // 끄는 중에는 다시 그리지 않음
   $('folders').innerHTML = tabList().filter(i => (i !== PICK_FI || pickOn()) && (i !== SUB_FI || SHR.key || SHR.items.length || state.fi === SUB_FI)).map(i => {
     const [name, col, n] = i >= AUTO_FI ? [AUTO_TAB[i][0], AUTO_TAB[i][1], AUTO_TAB[i][2]()] : [state.folders[i].name, fColor(i), state.folders[i].items.length];
-    return `<button role="tab" data-fi="${i}" aria-selected="${i === state.fi}" style="--fc:${col}"${i === PAPER_FI ? ' class="ftab-paper"' : ''}><span class="flag" aria-hidden="true"></span>${esc(name)}<small>${n}</small></button>`;
-  }).join('') + '<button id="addF" class="addf" aria-label="폴더 추가">+ 폴더</button>';
-  $('renameF').hidden = state.fi >= AUTO_FI;
-  $('renameF').setAttribute('aria-label', `'${folder().name}' 폴더 이름 바꾸기·삭제`);
+    return `<button role="tab" data-fi="${i}" aria-selected="${i === state.fi}" style="--fc:${col}"${i === PAPER_FI ? ' class="ftab-paper"' : ''}><span class="flag" aria-hidden="true"></span><span class="fn">${name === '상승 다이버전스' ? '<i class="fl">상승 다이버전스</i><i class="fs" aria-hidden="true">상다</i>' : esc(name)}</span><small>${n}</small></button>`;
+  }).join('') + '<span class="fend"><button id="addF" class="addf" aria-label="폴더 추가">+<i> 폴더</i></button></span>';
+  $('folders').querySelector('.fend').append(renEl);
+  renEl.hidden = state.fi >= AUTO_FI;
+  renEl.setAttribute('aria-label', `'${folder().name}' 폴더 이름 바꾸기·삭제`);
 }
 function selectFolder(i) {
   if (i === state.fi) return;
@@ -534,11 +536,12 @@ $('folders').addEventListener('click', async e => {
 // 폴더 탭: 길게 눌러 끌면 순서 바꾸기, 길게 눌렀다 그대로 떼면 이름 바꾸기
 {
   const box = $('folders'), GAP = 6;
-  const wrapped = () => isPc(); // PC에서는 폴더가 여러 줄로 놓임
+  const wrapped = () => true; // 폰은 4칸씩, PC는 폭에 맞춰 여러 줄로 놓임
   const place = () => { TD.el.style.transform = `translate(${TD.x - TD.x0}px,${wrapped() ? TD.y - TD.y0 : 0}px) scale(1.05)`; };
   // 여러 줄일 때: 마우스가 올라간 탭 자리로 옮김. 폭이 달라 자리를 바꾼 뒤에도 같은 탭 위에 있으면 벗어날 때까지 기다림
   const stepWrap = () => {
-    const el = TD.el, over = [...box.querySelectorAll('[data-fi]')].find(b => { if (b === el) return false; const q = b.getBoundingClientRect(); return TD.x >= q.left && TD.x <= q.right && TD.y >= q.top && TD.y <= q.bottom; });
+    const el = TD.el, bx = box.getBoundingClientRect(), X = Math.max(bx.left + 4, Math.min(bx.right - 4, TD.x)), Y = Math.max(bx.top + 4, Math.min(bx.bottom - 4, TD.y)); // 가장자리 밖으로 나가도 끝 칸으로 봄
+    const over = [...box.querySelectorAll('[data-fi]')].find(b => { if (b === el) return false; const q = b.getBoundingClientRect(); return X >= q.left && X <= q.right && Y >= q.top && Y <= q.bottom; });
     if (!over || over === TD.over) { TD.over = over; return; }
     const l = el.offsetLeft, t = el.offsetTop, after = el.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING;
     box.insertBefore(el, after ? over.nextSibling : over);
@@ -624,7 +627,7 @@ $('folders').addEventListener('click', async e => {
   });
 }
 $('folders').addEventListener('contextmenu', e => e.preventDefault());
-$('renameF').addEventListener('click', () => renameFolder());
+renEl.addEventListener('click', () => renameFolder());
 
 // ---------- 관심종목 ----------
 function priceCell(code) {
@@ -879,7 +882,7 @@ function gEnd(cancelled) {
     else { setX(li, 0, true); li.classList.remove('open'); if (openLi === li) openLi = null; }
   } else if (mode === 'drag') {
     G.suppress = true;
-    dragEnd();
+    dragEnd(li.dataset.code);
   }
   if (G.redraw) { G.redraw = false; renderWatch(); }
 }
@@ -897,6 +900,9 @@ function beginDrag() {
   $('wl').classList.add('sorting');
   const want = top0 + Math.max(0, G.sy - top0 - G.li.offsetHeight / 2) * (h0 > G.li.offsetHeight ? 1 : 0);
   sc.scrollTop += G.li.getBoundingClientRect().top - want;
+  // 목록의 맨 위나 맨 끝이라 스크롤로 못 맞춘 만큼은 빈 자리로 채움. 안 그러면 잡자마자 다른 칸 위에 놓여 한 칸 더 움직임
+  const rest = want - G.li.getBoundingClientRect().top;
+  if (rest > 1) $('wl').style.paddingTop = rest + 'px'; else if (rest < -1) { $('wl').style.paddingBottom = -rest + 'px'; sc.scrollTop -= rest; }
   G.dy0 = G.sy - (want - G.li.getBoundingClientRect().top); G.y = null; G.et = 0;
   G.li.style.transform = `translateY(${G.sy - G.dy0}px)`;
   // 끝에 대고 가만히 있어도 계속 스크롤되게
@@ -932,13 +938,15 @@ function dragMove(y) {
     li.style.transform = `translateY(${y - G.dy0}px)`;
   }
 }
-function dragEnd() {
+function dragEnd(code) {
   const order = [...$('wl').children].map(li => li.dataset.code);
   const list = favs();
   list.splice(0, list.length, ...order);
   saveFolders();
   $('wl').classList.remove('sorting');
+  $('wl').style.paddingTop = $('wl').style.paddingBottom = '';
   renderWatch();
+  if (code) $('wl').querySelector(`li[data-code="${code}"]`)?.scrollIntoView({ block: 'nearest' }); // 줄이 다시 길어져도 놓은 종목이 보이게
 }
 
 // 터치: 길게 누른 뒤의 움직임은 preventDefault로 화면 스크롤을 막음
@@ -6437,7 +6445,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 101';
+$('ver').textContent = '버전 102';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });

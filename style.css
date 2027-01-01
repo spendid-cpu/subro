@@ -882,3 +882,18 @@ body.pc .mcg{grid-template-columns:repeat(3,minmax(0,1fr))}
 
 /* 내 폴더: 표시가 있을 때만 줄이 길어짐 */
 #wl.own.pklist .row{min-height:68px}
+
+/* 폴더 버튼: 폰에서는 4칸씩 여러 줄, 이름 아래에 개수 */
+.folders i{font-style:normal}.folders .fs{display:none}
+.fend{display:flex;gap:6px}
+body:not(.pc) .frow{padding:2px 12px 6px}
+body:not(.pc) .folders{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;overflow:visible}
+body:not(.pc) .folders>button{display:grid;grid-template-columns:1fr 1fr;align-content:center;gap:2px 4px;padding:3px 4px;min-height:44px;border-radius:10px;min-width:0}
+body:not(.pc) .folders .fn{grid-row:1;grid-column:1/3;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;font-size:13px;line-height:17px}
+body:not(.pc) .folders>button .flag{grid-row:2;justify-self:end;align-self:center;width:8px;height:10px}
+body:not(.pc) .folders>button small{grid-row:2;line-height:13px;opacity:.8}
+body:not(.pc) .fend{min-width:0;gap:4px}
+body:not(.pc) .fend button{flex:1;min-width:0;min-height:44px;padding:0;justify-content:center;border-radius:10px;font-size:13px}
+body:not(.pc) .fend:has(#renameF:not([hidden])) .addf i{display:none}
+.folders #renameF[hidden]{display:none}
+@media (max-width:430px){.folders .fl{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.folders .fs{display:inline}}
