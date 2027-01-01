@@ -463,7 +463,8 @@ function renderFolders() {
   if (TD.mode === 'drag') { TD.dirty = true; return; } // 끄는 중에는 다시 그리지 않음
   $('folders').innerHTML = tabList().filter(i => (i !== PICK_FI || pickOn()) && (i !== SUB_FI || SHR.key || SHR.items.length || state.fi === SUB_FI)).map(i => {
     const [name, col, n] = i >= AUTO_FI ? [AUTO_TAB[i][0], AUTO_TAB[i][1], AUTO_TAB[i][2]()] : [state.folders[i].name, fColor(i), state.folders[i].items.length];
-    return `<button role="tab" data-fi="${i}" aria-selected="${i === state.fi}" style="--fc:${col}"${i === PAPER_FI ? ' class="ftab-paper"' : ''}><span class="flag" aria-hidden="true"></span><span class="fn">${name === '상승 다이버전스' ? '<i class="fl">상승 다이버전스</i><i class="fs" aria-hidden="true">상다</i>' : esc(name)}</span><small>${n}</small></button>`;
+    const wait = i !== SUB_FI && i !== PAPER_FI && i >= AUTO_FI && !n && !(PK && PK.at); // 아직 안 찾아본 것과 0개를 구분
+    return `<button role="tab" data-fi="${i}" aria-selected="${i === state.fi}" style="--fc:${col}"${i === PAPER_FI ? ' class="ftab-paper"' : ''}><span class="flag" aria-hidden="true"></span><span class="fn">${name === '상승 다이버전스' ? '<i class="fl">상승 다이버전스</i><i class="fs" aria-hidden="true">상다</i>' : esc(name)}</span><small>${wait ? '…' : n}</small></button>`;
   }).join('') + '<span class="fend"><button id="addF" class="addf" aria-label="폴더 추가">+<i> 폴더</i></button></span>';
   $('folders').querySelector('.fend').append(renEl);
   renEl.hidden = state.fi >= AUTO_FI;
@@ -3601,6 +3602,7 @@ function pickBadge(code) {
 }
 setTimeout(loadPicks, 3000);
 setInterval(() => { if (!$('vWatch').hidden) loadPicks(); }, 60000);
+setTimeout(() => { if (!$('vWatch').hidden) loadPicks(); }, 4000); // 폴더를 열지 않아도 개수가 나오게
 // 설정: '주목' 폴더는 끈 채로 시작(과매도 관찰만 보임)
 $('optPick').checked = pickOn();
 $('optPick').addEventListener('change', () => {
@@ -6470,7 +6472,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 103';
+$('ver').textContent = '버전 104';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
