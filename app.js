@@ -841,6 +841,7 @@ function closeSwipe() {
 }
 
 function gStart(li, x, y, mouse) {
+  if (folder().look) { Object.assign(G, { li, mouse: !!mouse, mode: 'look', sx: x, sy: y, suppress: false }); return; } // 로그인 전 SUBRO: 밀면 이유를 알려 줌
   if (folder().paper) return; // 가상매매 폴더는 순서 바꾸기·삭제 없음
   if (openLi && openLi !== li) closeSwipe();
   G.li = li; G.mouse = !!mouse; G.mode = 'press'; G.sx = x; G.sy = y; G.suppress = false;
@@ -852,12 +853,13 @@ function gStart(li, x, y, mouse) {
 function gMove(x, y, ev) {
   if (!G.li) return;
   const dx = x - G.sx, dy = y - G.sy;
+  if (G.mode === 'look') { if (dx < -50 && -dx > Math.abs(dy) * 1.2) { G.li = null; G.mode = null; G.suppress = true; shrLocked(); } return; }
   const slop = G.mouse ? SLOP : 12; // 손가락은 누르고 있어도 조금씩 흔들림
   if (G.mode === 'press' && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
     clearTimeout(G.timer);
     // 마우스는 휠로 스크롤하므로, 누른 채 위아래로 끌면 기다리지 않고 바로 옮기기
     if (G.mouse && Math.abs(dy) >= Math.abs(dx)) beginDrag();
-    else G.mode = !state.editing && Math.abs(dx) > Math.abs(dy) * (G.mouse ? 1 : 1.5) ? 'swipe' : 'scroll';
+    else G.mode = !state.editing && Math.abs(dx) > Math.abs(dy) * (G.mouse ? 1 : 1.1) ? 'swipe' : 'scroll';
   }
   // 비스듬히 끌기 시작해 옆으로 밀기로 잡혔어도, 위아래로 더 움직이면 옮기기로 바꿈
   if (G.mouse && G.mode === 'swipe' && Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) { setX(G.li, 0, false); G.mode = 'press'; beginDrag(); }
@@ -3887,6 +3889,11 @@ async function shrAsk(go) {
   const v = await ask({ title: 'SUBRO 폴더는 운영자만 바꿀 수 있어요', text: `이 기기는 운영자로 로그인하지 않았어요. 로그인하면 SUBRO에 바로 넣을 수 있고, 그대로 추가하면 내 '${starFolder().name}' 폴더에 담겨요.`, ok: '내 폴더에', extra: '로그인' });
   if (v === ASK_EXTRA) shrGoLogin(); else if (v) go();
 }
+// 로그인하지 않은 기기에서 밀어서 지우려 할 때
+async function shrLocked() {
+  if (document.querySelector('dialog[open]')) return;
+  if (await ask({ title: 'SUBRO 폴더는 운영자만 바꿀 수 있어요', text: '이 기기는 지금 운영자로 로그인돼 있지 않아서 종목을 빼거나 옮길 수 없어요.', ok: '로그인' })) shrGoLogin();
+}
 function shrGoLogin() {
   $('settings').click();
   setTimeout(() => { $('shrLogin').scrollIntoView({ block: 'center' }); $('shrPw').focus(); }, 60);
@@ -6472,7 +6479,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 104';
+$('ver').textContent = '버전 105';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
