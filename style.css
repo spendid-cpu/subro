@@ -875,3 +875,7 @@ body.pc .mcg{grid-template-columns:repeat(3,minmax(0,1fr))}
 .dgbox{flex:1 0 100%;padding:0 16px 8px calc(16px + var(--c-ava) + var(--c-gap));box-sizing:border-box;min-width:0}
 .dgtg{min-height:36px;padding:0 10px 0 0;border:0;background:none;color:var(--acc);font-size:12.5px;font-weight:600}
 .dgbox .dga{margin-top:0}
+
+/* 순서를 끌어 옮기는 동안은 줄을 짧게 */
+#wl.sorting .bdg,#wl.sorting .dgbox{display:none}
+#wl.sorting .row{min-height:60px!important;padding-top:8px;padding-bottom:8px}

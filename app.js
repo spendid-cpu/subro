@@ -847,11 +847,12 @@ function gStart(li, x, y, mouse) {
 function gMove(x, y, ev) {
   if (!G.li) return;
   const dx = x - G.sx, dy = y - G.sy;
-  if (G.mode === 'press' && (Math.abs(dx) > SLOP || Math.abs(dy) > SLOP)) {
+  const slop = G.mouse ? SLOP : 12; // 손가락은 누르고 있어도 조금씩 흔들림
+  if (G.mode === 'press' && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
     clearTimeout(G.timer);
     // 마우스는 휠로 스크롤하므로, 누른 채 위아래로 끌면 기다리지 않고 바로 옮기기
     if (G.mouse && Math.abs(dy) >= Math.abs(dx)) beginDrag();
-    else G.mode = !state.editing && Math.abs(dx) > Math.abs(dy) ? 'swipe' : 'scroll';
+    else G.mode = !state.editing && Math.abs(dx) > Math.abs(dy) * (G.mouse ? 1 : 1.5) ? 'swipe' : 'scroll';
   }
   // 비스듬히 끌기 시작해 옆으로 밀기로 잡혔어도, 위아래로 더 움직이면 옮기기로 바꿈
   if (G.mouse && G.mode === 'swipe' && Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) { setX(G.li, 0, false); G.mode = 'press'; beginDrag(); }
@@ -889,23 +890,32 @@ function beginDrag() {
   closeSwipe();
   G.mode = 'drag';
   navigator.vibrate?.(20);
+  const sc = $('mcMore').hidden ? $('wl') : $('vWatch'), top0 = G.li.getBoundingClientRect().top, h0 = G.li.offsetHeight;
+  // 끄는 동안은 표시와 조언을 접어 줄을 짧게 함. 잡은 줄이 손가락 밑에 그대로 있도록 스크롤과 위치를 맞춤
   G.li.classList.add('dragging');
   $('wl').classList.add('sorting');
-  G.dy0 = G.sy; G.y = null;
+  const want = top0 + Math.max(0, G.sy - top0 - G.li.offsetHeight / 2) * (h0 > G.li.offsetHeight ? 1 : 0);
+  sc.scrollTop += G.li.getBoundingClientRect().top - want;
+  G.dy0 = G.sy - (want - G.li.getBoundingClientRect().top); G.y = null; G.et = 0;
+  G.li.style.transform = `translateY(${G.sy - G.dy0}px)`;
   // 끝에 대고 가만히 있어도 계속 스크롤되게
   clearInterval(G.edge);
-  G.edge = setInterval(() => { if (G.mode !== 'drag') clearInterval(G.edge); else if (G.y != null) dragMove(G.y); }, 30);
-  const sc = $('mcMore').hidden ? $('wl') : $('vWatch');
+  G.edge = setInterval(() => { if (G.mode !== 'drag') clearInterval(G.edge); else if (G.y != null) { dragEdge(sc, G.y); dragMove(G.y); } }, 30);
   G.smax = sc.scrollHeight - sc.clientHeight;   // 끄는 줄이 길이를 늘리기 전의 끝
+}
+// 목록 위·아래 끝 근처에서는 자동으로 스크롤(큰 흐름을 펼쳤을 때는 목록이 아니라 화면 전체가 스크롤됨)
+// 손가락 움직임마다가 아니라 30ms마다 한 번만. 끝에 0.25초 머문 뒤 천천히 시작하고, 끝에 가까울수록 빨라짐(초당 60~330px)
+function dragEdge(sc, y) {
+  const r = sc.getBoundingClientRect(), up = r.top + 36 - y, dn = y - (r.bottom - 36), d = Math.max(up, dn), was = sc.scrollTop;
+  if (d <= 0) { G.et = 0; return; }
+  if (!G.et) G.et = Date.now();
+  if (Date.now() - G.et < 250) return;
+  const s = 2 + Math.min(1, d / 50) * 8;
+  sc.scrollTop = up > 0 ? was - s : Math.max(was, Math.min(was + s, G.smax));
+  G.dy0 -= sc.scrollTop - was;   // 스크롤된 만큼 보정해 손가락 밑에 그대로 있게
 }
 function dragMove(y) {
   const li = G.li, list = $('wl');
-  // 목록 위·아래 끝 근처에서는 자동으로 스크롤
-  // (큰 흐름을 펼쳤을 때는 목록이 아니라 화면 전체가 스크롤됨)
-  const sc = $('mcMore').hidden ? list : $('vWatch'), r = sc.getBoundingClientRect(), was = sc.scrollTop;
-  if (y < r.top + 40) sc.scrollTop -= 8;
-  else if (y > r.bottom - 40) sc.scrollTop = Math.max(was, Math.min(was + 8, G.smax));
-  G.dy0 -= sc.scrollTop - was;   // 스크롤된 만큼 보정해 손가락 밑에 그대로 있게
   li.style.transform = `translateY(${y - G.dy0}px)`;
   // 빨리 끌면 한 번에 여러 줄을 지나가므로 맞는 자리까지 반복
   for (let k = list.children.length; k > 0; k--) {
@@ -4892,7 +4902,9 @@ function mStep() {
 function mRoll() {
   if (MD.mode !== 'drag') return;
   const list = $('mlist'), r = list.getBoundingClientRect(), was = list.scrollTop;
-  if (MD.y < r.top + 40) list.scrollTop = was - 10; else if (MD.y > r.bottom - 40) list.scrollTop = Math.max(was, Math.min(MD.smax, was + 10));
+  const up = r.top + 36 - MD.y, dn = MD.y - (r.bottom - 36), d = Math.max(up, dn), v = 1 + Math.min(1, d / 50) * 5; // 끝에 가까울수록 빨라짐
+  if (d <= 0) MD.et = 0; else if (!MD.et) MD.et = Date.now();
+  if (d > 0 && Date.now() - MD.et > 250) list.scrollTop = up > 0 ? was - v : Math.max(was, Math.min(MD.smax, was + v));
   if (list.scrollTop !== was) { MD.y0 -= list.scrollTop - was; mPlace(); mStep(); }
   requestAnimationFrame(mRoll);
 }
@@ -6389,7 +6401,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 97';
+$('ver').textContent = '버전 98';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
