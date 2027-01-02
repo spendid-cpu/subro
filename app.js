@@ -4469,6 +4469,16 @@ function rsiDivs(cs, r, w, far) {
   }
   return out.sort((x, y) => x.b - y.b);
 }
+// 이름표가 서로 겹치지 않게: 한 번 그리는 동안 적은 자리를 차트마다 기억해 두고, 겹치면 위나 아래로 옮김
+const LBL = new WeakMap();
+function lblSpot(chart, id, x, y, w, h, dir, H) {
+  const m = LBL.get(chart) || new Map(), hit = v => [...m].some(([k, q]) => k !== id && x < q.x + q.w && q.x < x + w && v < q.y + q.h && q.y < v + h);
+  const c = v => Math.max(0, Math.min(H - h, v)); let v = c(y);
+  for (let k = 1; k <= 8 && hit(v); k++) v = c(y + dir * (k <= 4 ? k : 4 - k) * (h + 1));
+  m.set(id, { x, y: v, w, h }); LBL.set(chart, m);
+  return v;
+}
+const lblFree = (chart, id) => { const m = chart && LBL.get(chart); if (m) m.delete(id); };
 const DVG_C = { 1: '#b8f34a', '-1': '#ff9f45' };
 // which: 'p' 캔들 위, 'r' RSI 창 위
 class DivLines {
@@ -4490,6 +4500,7 @@ class DivLines {
     const ts = this.chart.timeScale();
     target.useBitmapCoordinateSpace(({ context: g, bitmapSize: B, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
       const named = {};
+      if (this.which === 'p') { lblFree(this.chart, 'dvg1'); lblFree(this.chart, 'dvg-1'); }
       g.save();
       g.lineCap = 'round'; g.font = `600 ${Math.round(10.5 * vr)}px system-ui,sans-serif`;
       for (let k = this.list.length - 1; k >= 0; k--) {
@@ -4503,7 +4514,7 @@ class DivLines {
         if (this.which !== 'p' || named[d.s]) continue;
         named[d.s] = 1;
         const s = d.s > 0 ? '상승 다이버전스' : '하락 다이버전스', w = g.measureText(s).width, h = 15 * vr;
-        const lx = Math.max(2 * hr, Math.min(B.width - w - 10 * hr, X[1] - w / 2 - 4 * hr)), ly = Math.max(0, Math.min(B.height - h, d.s > 0 ? Y[1] + 6 * vr : Y[1] - 6 * vr - h));
+        const lx = Math.max(2 * hr, Math.min(B.width - w - 10 * hr, X[1] - w / 2 - 4 * hr)), ly = lblSpot(this.chart, 'dvg' + d.s, lx, d.s > 0 ? Y[1] + 6 * vr : Y[1] - 6 * vr - h, w + 8 * hr, h, d.s, B.height);
         g.fillStyle = 'rgba(14,17,22,.78)'; g.fillRect(lx, ly, w + 8 * hr, h);
         g.fillStyle = DVG_C[d.s]; g.textBaseline = 'middle'; g.fillText(s, lx + 4 * hr, ly + h / 2 + vr / 2);
       }
@@ -4566,24 +4577,25 @@ class TrendLines {
     this.list = (skip ? [1] : [1, -1]).map(s => tlFind(cs, s, day)).filter(Boolean).map(l => ({ ...l, n: n - 1, t: [cs[l.a].time, z.time], dots: [l.a, l.b] }));
   }
   draw(target) {
-    if (!this.list.length || !this.chart) return;
+    if (!this.list.length || !this.chart) { for (const s of [1, -1]) lblFree(this.chart, 'tl' + s); return; }
     const ts = this.chart.timeScale();
     target.useBitmapCoordinateSpace(({ context: g, bitmapSize: B, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
       g.save(); g.font = `600 ${Math.round(10.5 * vr)}px system-ui,sans-serif`;
+      for (const s of [1, -1]) lblFree(this.chart, 'tl' + s);
       for (const l of this.list) {
         const [x0, x1] = l.t.map(t => ts.timeToCoordinate(t));
         if (x0 == null || x1 == null || x1 < 0 || x0 * hr > B.width) continue;
         const X = k => (x0 + (x1 - x0) * (k - l.a) / (l.n - l.a)) * hr, Y = k => { const v = this.series.priceToCoordinate(l.p + l.m * (k - l.a)); return v == null ? null : v * vr; };
         const e = l.n + 4, ya = Y(l.a), ye = Y(e);
         if (ya == null || ye == null) continue;
-        g.strokeStyle = g.fillStyle = TL_C[l.s]; g.lineWidth = 2 * vr; g.globalAlpha = l.br ? 0.65 : 1;
-        g.setLineDash(l.br ? [3 * hr, 4 * hr] : [8 * hr, 4 * hr]);
+        g.strokeStyle = g.fillStyle = TL_C[l.s]; g.lineWidth = 2 * vr; g.globalAlpha = l.br ? 0.85 : 1;
+        g.setLineDash(l.br ? [5 * hr, 4 * hr] : [10 * hr, 4 * hr]);
         g.beginPath(); g.moveTo(X(l.a), ya); g.lineTo(X(e), ye); g.stroke(); g.setLineDash([]);
         for (const k of l.dots) { g.beginPath(); g.arc(X(k), Y(k), 2.8 * vr, 0, 7); g.fill(); }
         g.globalAlpha = 1;
         // 이름은 화면에 보이는 선의 앞쪽 1/3 지점(끝에 두면 최근 봉을 가림)
         const a = Math.max(0, X(l.a)), z = Math.min(B.width, X(l.n)), lx0 = a + (z - a) / 3, f = (lx0 - X(l.a)) / (X(e) - X(l.a)), yy = ya + (ye - ya) * f;
-        const s = tlName(l, this.day), w = g.measureText(s).width, h = 15 * vr, lx = Math.max(2 * hr, Math.min(B.width - w - 10 * hr, lx0 - w / 2)), ly = Math.max(0, Math.min(B.height - h, l.s > 0 ? yy + 7 * vr : yy - 7 * vr - h));
+        const s = tlName(l, this.day), w = g.measureText(s).width, h = 15 * vr, lx = Math.max(2 * hr, Math.min(B.width - w - 10 * hr, lx0 - w / 2)), ly = lblSpot(this.chart, 'tl' + l.s, lx, l.s > 0 ? yy + 7 * vr : yy - 7 * vr - h, w + 8 * hr, h, l.s, B.height);
         g.fillStyle = 'rgba(14,17,22,.78)'; g.fillRect(lx, ly, w + 8 * hr, h);
         g.fillStyle = TL_C[l.s]; g.textBaseline = 'middle'; g.fillText(s, lx + 4 * hr, ly + h / 2 + vr / 2);
       }
@@ -4953,18 +4965,23 @@ async function mLoad(o) {
 }
 // 처음 그릴 때: 이미 그려진 차트가 있으면 그 시간 범위에, 없으면 최근 90봉에 맞춤
 function mAlign(o) {
-  const ref = [...M.charts.values()].find(x => x !== o && x.cs.length && x.tf === o.tf);
+  o.al = null;
   requestAnimationFrame(() => {
+    // 위치를 이미 잡은 차트만 따라 함. 거의 동시에 받은 차트는 아직 기본 확대 상태라 따라 하면 혼자 크게 보임
+    const ref = [...M.charts.values()].find(x => x !== o && x.cs.length && x.tf === o.tf && x.al === o.tf);
+    o.al = o.tf; o.alAt = performance.now();
+    const put = g => { o.alR = g; o.chart.timeScale().setVisibleLogicalRange(g); };
     // 이미 그려진 차트가 있으면 그 칸 위치(빈 시간을 채워서 차트끼리 칸이 같음)에, 없으면 간격을 바꾸기 전 보던 위치에
-    const rr = ref && ref.chart.timeScale().getVisibleLogicalRange();
+    // 지정한 범위는 다음 화면 갱신 때 적용되므로 방금 잡은 차트는 지정한 값을 그대로 씀
+    const rr = ref && (performance.now() - ref.alAt < 600 ? ref.alR : ref.chart.timeScale().getVisibleLogicalRange());
     if (rr && ref.cs.length) {
       const mi = t => { const d = new Date(t * 1000); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
       const off = state.tf.id === '1M' ? mi(ref.cs[0].time) - mi(o.cs[0].time) : (ref.cs[0].time - o.cs[0].time) / (state.tf.sec || 1); // 같은 시각 = 같은 칸
-      o.chart.timeScale().setVisibleLogicalRange({ from: rr.from + off, to: rr.to + off });
+      put({ from: rr.from + off, to: rr.to + off });
       return;
     }
     const n = o.cs.length;
-    o.chart.timeScale().setVisibleLogicalRange(viewRange(o.cs, M.view) || { from: Math.max(0, n - 90), to: n + 4 });
+    put(viewRange(o.cs, M.view) || { from: Math.max(0, n - 90), to: n + 4 });
   });
 }
 // 차트를 하나씩 차례로 불러옴(업비트 한도 때문에 동시에 보내지 않음)
@@ -6556,7 +6573,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 106';
+$('ver').textContent = '버전 107';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
