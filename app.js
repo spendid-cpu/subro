@@ -1370,6 +1370,7 @@ const IND = [
   { id: 'csr',  name: 'My Cloud SR', desc: '1분 구름 60·200 · 큰 추세 1200 · 구름 되돌림 신호와 손익(R) 계산', pane: 'main', on: false },
   { id: 'vp',   name: '매물대(볼륨 프로파일)', desc: '', pane: 'main', on: true },
   { id: 'lv',   name: '주요 지지·저항', desc: '', pane: 'main', on: true },
+  { id: 'tl',   name: '추세선(상승·하락)', desc: '최근 90봉의 저점을 이은 상승선과 고점을 이은 하락선. 뚜렷할 때만 보여요', pane: 'main', on: true },
   { id: 'dvg',  name: 'RSI 다이버전스', desc: '', pane: 'main', on: true },
   { id: 'vol',  name: '거래량', desc: '캔들 아래 막대', pane: 'main', on: true },
   { id: 'rsi',  name: 'RSI', desc: '14 · 기준선 70/30', pane: 'sub', on: false },
@@ -4519,6 +4520,79 @@ function dvgBind(list, get) {
   if (!x) return null;
   const v = new DivLines(get, 'r'); x.series.attachPrimitive(v); return v;
 }
+
+// ---------- 추세선: 최근 90봉의 저점들을 받치는 상승선, 고점들을 누르는 하락선을 자동으로 ----------
+// '추세돌파' 폴더(trendBreak)와 비슷한 계산을 어느 차트 간격에서나. 일봉에서 그 폴더에 잡힌 코인은 폴더의 하락선(drawTrd)을 그대로 씀. s 1 상승(저점), -1 하락(고점). br: 넘어선 지 몇 봉째(0이면 아직 안 넘음)
+// 업비트 2년 일봉(같은 날 평균 대비 7일): 상승선 안쪽 -0.1%p, 닿고 지킴 0.0, 이탈한 날 +0.1 / 하락선 안쪽 +0.1, 닿고 막힘 0.0, 돌파한 날 -0.5 → 매매 신호로 쓰지 않음
+// 양옆 3봉보다 낮은(높은) 꺾인 자리 둘(10봉 이상 떨어진)을 이은 선 가운데, 종가가 한 번도 안 넘은 것만. 여러 번 닿고, 지금 가격에 가깝고, 긴 선을 고름
+function tlFind(cs, s, day) {
+  const n = cs.length - 1, y = i => s * (s > 0 ? cs[i].low : cs[i].high), c = i => s * cs[i].close, P = [], lo = Math.max(3, n - 105);
+  for (let k = lo; k <= n - 3; k++) { let ok = true; for (let j = k - 3; ok && j <= k + 3; j++) if (y(j) < y(k) || (j < k && y(j) === y(k))) ok = false; if (ok) P.push(k); }
+  const at = e => {
+    let tr = 0, best = null; for (let k = e - 13; k <= e; k++) tr += (cs[k].high - cs[k].low) / 14;
+    for (const a of P) for (const b of P) {
+      if (a < e - 90 || b - a < 10 || b > e - 3) continue;
+      const m = (y(b) - y(a)) / (b - a), f = k => y(a) + m * (k - a);
+      if (!(m > 0) || m * (e - a) < (day ? 0.1 * Math.abs(y(a)) : tr * 3)) continue; // 거의 평평한 선은 뺌
+      let ok = true, t = 2, last = -9;
+      for (let k = a + 1; ok && k < e; k++) {
+        if (c(k) < f(k) - tr * 1e-6 || y(k) < f(k) - tr * 0.5) ok = false;
+        else if (k !== b && Math.abs(k - a) > 3 && Math.abs(k - b) > 3 && k - last > 3 && y(k) <= f(k) + tr * 0.25) { t++; last = k; }
+      }
+      if (!ok) continue;
+      const q = t - Math.min(4, Math.abs(c(e) - f(e)) / (tr * 3)) + (b - a) / 90;
+      if (!best || q > best.q) best = { s, a, b, m: s * m, p: s * y(a), q, t };
+    }
+    return best;
+  }, in_ = (r, k) => s * (cs[k].close - r.p - r.m * (k - r.a)) >= 0;
+  if (n < 45) return null;
+  for (let d = 0; d <= 15 && n - d > 42; d++) { const e = n - d, r = at(e); if (r && !in_(r, e) && !in_(r, n)) return { ...r, br: d + 1 }; }
+  const r = at(n);
+  return r && in_(r, n) ? { ...r, br: 0 } : null;
+}
+const TL_C = { 1: '#5fe0ba', '-1': '#ff8fa3' };
+const tlName = (l, day) => (l.s > 0 ? '상승 추세선' : '하락 추세선') + (l.br ? ` ${l.s > 0 ? '이탈' : '돌파'} ${l.br === 1 ? (day ? '오늘' : '지금 봉') : l.br + (day ? '일째' : '봉째')}` : '');
+class TrendLines {
+  constructor(get) { this.get = get; this.key = ''; this.list = []; this.views = [{ zOrder: () => 'top', renderer: () => ({ draw: t => this.draw(t) }) }]; }
+  attached({ chart: c, series: s, requestUpdate: u }) { this.chart = c; this.series = s; this.redraw = u; }
+  detached() { this.chart = null; }
+  paneViews() { return this.views; }
+  updateAllViews() {
+    const { cs, code, day, skip } = this.get(), n = cs.length;
+    if (!isOn('tl') || !this.chart || n < 45) { this.list = []; this.key = ''; return; }
+    const z = cs[n - 1], key = [code, day, !!skip, n, cs[0].time, z.time, z.close, z.low, z.high].join();
+    if (key === this.key) return;
+    this.key = key; this.day = day;
+    this.list = (skip ? [1] : [1, -1]).map(s => tlFind(cs, s, day)).filter(Boolean).map(l => ({ ...l, n: n - 1, t: [cs[l.a].time, z.time], dots: [l.a, l.b] }));
+  }
+  draw(target) {
+    if (!this.list.length || !this.chart) return;
+    const ts = this.chart.timeScale();
+    target.useBitmapCoordinateSpace(({ context: g, bitmapSize: B, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+      g.save(); g.font = `600 ${Math.round(10.5 * vr)}px system-ui,sans-serif`;
+      for (const l of this.list) {
+        const [x0, x1] = l.t.map(t => ts.timeToCoordinate(t));
+        if (x0 == null || x1 == null || x1 < 0 || x0 * hr > B.width) continue;
+        const X = k => (x0 + (x1 - x0) * (k - l.a) / (l.n - l.a)) * hr, Y = k => { const v = this.series.priceToCoordinate(l.p + l.m * (k - l.a)); return v == null ? null : v * vr; };
+        const e = l.n + 4, ya = Y(l.a), ye = Y(e);
+        if (ya == null || ye == null) continue;
+        g.strokeStyle = g.fillStyle = TL_C[l.s]; g.lineWidth = 2 * vr; g.globalAlpha = l.br ? 0.65 : 1;
+        g.setLineDash(l.br ? [3 * hr, 4 * hr] : [8 * hr, 4 * hr]);
+        g.beginPath(); g.moveTo(X(l.a), ya); g.lineTo(X(e), ye); g.stroke(); g.setLineDash([]);
+        for (const k of l.dots) { g.beginPath(); g.arc(X(k), Y(k), 2.8 * vr, 0, 7); g.fill(); }
+        g.globalAlpha = 1;
+        // 이름은 화면에 보이는 선의 앞쪽 1/3 지점(끝에 두면 최근 봉을 가림)
+        const a = Math.max(0, X(l.a)), z = Math.min(B.width, X(l.n)), lx0 = a + (z - a) / 3, f = (lx0 - X(l.a)) / (X(e) - X(l.a)), yy = ya + (ye - ya) * f;
+        const s = tlName(l, this.day), w = g.measureText(s).width, h = 15 * vr, lx = Math.max(2 * hr, Math.min(B.width - w - 10 * hr, lx0 - w / 2)), ly = Math.max(0, Math.min(B.height - h, l.s > 0 ? yy + 7 * vr : yy - 7 * vr - h));
+        g.fillStyle = 'rgba(14,17,22,.78)'; g.fillRect(lx, ly, w + 8 * hr, h);
+        g.fillStyle = TL_C[l.s]; g.textBaseline = 'middle'; g.fillText(s, lx + 4 * hr, ly + h / 2 + vr / 2);
+      }
+      g.restore();
+    });
+  }
+}
+const tlMain = new TrendLines(() => ({ cs: state.candles, code: state.market, day: state.tf.id === '1d', skip: state.tf.id === '1d' && !!(TRD && TRD.line[state.market]) }));
+candleS.attachPrimitive(tlMain);
 // ---------- 주요 지지·저항: 최근 200일 일봉에서 가격이 두 번 이상 돌아선 자리 가운데 지금 가격에 가까운 것 ----------
 // 업비트 원화 코인 2년 기록(닿은 뒤 1ATR 튕김 vs 뚫림): 돌아선 자리만으로는 아무 가격과 거의 같았고,
 // 최근 60일 피보나치 되돌림과 겹치면 조금 나았음(지지 43→47%, 저항 45→48%). 그래도 절반이 안 되므로 신호가 아니라 참고 표시로만
@@ -4699,6 +4773,8 @@ function mCreate(code) {
   candleS.attachPrimitive(o.vp);
   o.dvg = new DivLines(() => ({ cs: o.cs, code }), 'p');
   candleS.attachPrimitive(o.dvg);
+  o.tl = new TrendLines(() => ({ cs: o.cs, code, day: o.tf === '1d' }));
+  candleS.attachPrimitive(o.tl);
   M.charts.set(code, o);
   mBuild(o);
 
@@ -6322,6 +6398,7 @@ var HELP = {
   vp: ['지표', '매물대(볼륨 프로파일)', ['지금 화면에 보이는 기간에 어느 가격에서 많이 거래됐는지를 오른쪽 가로 막대로 보여 줘요. 막대가 길수록 그 가격에서 거래가 많았던 거예요. 빨강은 오른 봉, 파랑은 내린 봉의 거래량이에요.', '노란 점선은 가장 많이 거래된 가격이에요. 진한 막대는 거래의 약 70%가 몰린 핵심 구간이에요.', '두꺼운 매물대가 지금 가격 위에 있으면 본전에 팔려는 물량이 나올 수 있어 저항, 아래에 있으면 받쳐 주는 지지로 보는 사람이 많아요. 꼭 막히거나 받쳐 주는 건 아니에요.', '차트를 옮기거나 확대하면 보이는 구간으로 다시 계산해요. 봉의 거래량을 저가~고가에 고르게 나눈 어림값이에요.']],
   lv: ['지표', '주요 지지·저항', ['최근 200일 일봉에서 가격이 두 번 이상 돌아선 자리예요. 지금 가격 위에 있으면 저항(분홍), 아래에 있으면 지지(초록)예요. ‘저항 +3.2% · 4번’은 3.2% 위에 네 번 돌아선 자리가 있다는 뜻이에요.', '지지를 일봉 종가로 깨고 내려가면 그 선은 ‘깨진 지지’라고 적힌 저항이 되고, 한 칸 아래 자리가 다음 지지로 나와요. 저항을 뚫고 올라가면 반대로 ‘뚫은 저항’이 지지가 돼요. 슈퍼트렌드가 위아래로 뒤집히는 것과 비슷해요. 오늘 봉이 끝나기 전에는 되돌아올 수 있어 ‘마감 전’이라고 적어요.', '살짝만 넘었으면 ‘확인 중’이에요. 하루 평균 움직임의 30% 넘게 넘거나 이틀 이어지면 확실한 것으로 바뀌고, 닷새 안에 되돌아오면 ‘속임수’라고 적어요. 2년 기록에서 저항을 살짝 넘은 경우는 82%, 이틀 유지한 경우는 60%가 10일 안에 다시 내려왔어요. 확실해진 뒤에 사도 수익이 평균보다 좋지는 않았으니, 성급하게 따라 사지 않는 데 쓰세요.', '다음 자리는 참고할 위치이지 꼭 간다는 목표가 아니에요. 2년 기록에서 지지가 깨진 뒤 다음 자리에 먼저 닿은 경우는 58%였지만, 같은 날 다른 코인에서 같은 거리를 재도 59%였어요.', '굵은 실선과 ‘피보 0.618’은 피보나치 자리와 겹친 곳이에요. 최근 60일의 고점과 저점 사이를 0.236·0.382·0.5·0.618·0.786 비율로 나눈 가격이에요. 겹치지 않은 자리는 옅은 점선이에요. 두 번 돌아선 자리가 모자라면 피보나치 자리나 60일 고점·저점으로 채워요.', '업비트 코인 2년 기록에서 겹친 자리는 지지 47%, 저항 48%가 버텼어요. 아무 가격이나 찍었을 때(43%, 45%)보다 조금 나았어요. 겹치지 않은 자리는 차이가 거의 없었어요.', '겹친 자리도 절반 넘게 뚫렸으니 닿았다고 바로 사라는 뜻은 아니에요. 손절이나 목표 가격을 정할 때 참고하세요.']],
   lvpush: ['지표', '겹친 지지·저항 도착 알림', ['변곡 자리와 피보나치가 겹친 가격(차트의 굵은 실선)에 가까워지면 휴대폰으로 알려 줘요. 앱을 꺼 둬도 와요.', '하루 평균 움직임의 20% 안까지 다가오면 울려요. 같은 자리는 24시간에 한 번만 울리고, 여러 코인이 한꺼번에 도착하면 하나로 묶어요. 켤 때 이미 가까이 있던 자리는 울리지 않아요.', '내가 만든 폴더와 SUBRO 폴더에 있는 업비트 코인을 50개까지 지켜봐요. 바이낸스 선물은 아직 안 돼요.', '차트를 한번 볼 때라는 뜻이지 사라는 신호가 아니에요. 2년 기록에서 겹친 자리도 절반 넘게 뚫렸어요.']],
+  tl: ['지표', '추세선(상승·하락)', ['초록 상승 추세선은 최근 90봉의 저점들을 아래에서 받치는 선, 분홍 하락 추세선은 고점들을 위에서 누르는 선이에요. 점 두 개가 선을 그은 자리예요. 여러 번 닿고 지금 가격에 가까운 선을 하나씩 골라요.', '종가가 상승선 아래로 내려가면 ‘이탈’, 하락선 위로 올라가면 ‘돌파’라고 적고 선이 흐려져요. 15봉쯤 지나면 지워요. 뚜렷한 선이 없으면 안 그려요. 오늘 봉은 마감 전이라 바뀔 수 있어요.', '업비트 2년 일봉 기록에서 상승선에 닿고 버텼을 때도, 깼을 때도 7일 뒤 성적은 같은 날 전체 평균과 거의 같았어요. 하락선을 돌파한 날 산 경우는 평균보다 0.5%p 낮았어요. 흐름을 보는 데만 쓰고 사고파는 신호로 쓰지 마세요.']],
   dvg: ['지표', 'RSI 다이버전스', ['가격과 RSI가 서로 다른 방향으로 가는 자리예요. 두 저점(고점)을 선으로 이어 보여 줘요.', '연두색 상승 다이버전스: 가격은 더 내려갔는데 RSI 저점은 올라간 경우예요. 내리는 힘이 약해졌다고 봐요. 주황색 하락 다이버전스: 가격은 더 올랐는데 RSI 고점은 낮아진 경우예요. 오르는 힘이 약해졌다고 봐요.', '저점인지는 뒤에 5봉이 더 나와야 알 수 있어서 그만큼 늦게 표시돼요. 대신 한 번 나온 선은 보통 나중에 바뀌지 않아요. RSI 지표를 켜면 RSI 창에도 같은 선이 보여요.', '업비트 원화 코인의 최근 2년 일봉으로 재 보니, 상승 다이버전스 뒤에 산 것과 아무 때나 산 것의 성적이 거의 같았어요. 이것만 보고 사고팔지는 마세요.']],
   vol: ['지표', '거래량', ['그 봉 동안 사고판 코인의 양이에요. 막대가 길수록 많이 거래된 거예요.', '거래량이 많이 붙은 움직임은 참여한 사람이 많다는 뜻이라, 적을 때의 움직임보다 더 눈여겨봐요.']],
   rsi: ['지표', 'RSI', ['최근 오른 힘과 내린 힘을 0~100으로 나타내요. 보통 70 이상을 과매수, 30 이하를 과매도라고 해요.', '과매도는 많이 내렸다는 뜻이지 바닥이라는 뜻은 아니에요. 강하게 내릴 때는 낮은 채로 더 내려가기도 해요.']],
@@ -6479,7 +6556,7 @@ setTimeout(prefetchFavs, 1500);
 loadPremium();
 macroOpen(store.get('macroOpen', '0') === '1'); loadMacro(); loadMacroX();
 drawLoad(); paperLines(); paperBar();
-$('ver').textContent = '버전 105';
+$('ver').textContent = '버전 106';
 // 알림 설정
 $('zoneAlert').checked = store.get('zoneAlert', '0') === '1';
 $('zoneAlert').addEventListener('change', e => { store.set('zoneAlert', e.target.checked ? '1' : '0'); if (e.target.checked) askNotify(); });
@@ -6488,5 +6565,5 @@ const openFromNotice = code => { if (code && CODE_RE.test(code)) { select(code);
 navigator.serviceWorker?.addEventListener('message', e => openFromNotice(e.data && e.data.open));
 { const q = new URLSearchParams(location.search).get('open'); if (q) { history.replaceState(null, '', location.pathname + '#chart'); openFromNotice(q); } }
 // 테스트용: 화면 상태 읽기
-window.SUBRO_DEBUG = { vp: vpMain, dvg: dvgMain, dvgR: () => dvgR, state, chart, M };
+window.SUBRO_DEBUG = { tl: tlMain, vp: vpMain, dvg: dvgMain, dvgR: () => dvgR, state, chart, M };
 }
